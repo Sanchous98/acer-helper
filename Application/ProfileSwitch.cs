@@ -165,8 +165,9 @@ public sealed class SwitchProfile(IProfileTarget target, IProfileAnnouncer annou
     // The record of the profile WE last wrote, and when. Read and written under a small dedicated lock rather
     // than a bare field: the switch is called from the UI thread (picks, tray, hotkey) AND from the pool (the
     // sweep, the per-source restore in the refresh pass), so two threads can race here. The lock is NOT held
-    // across the port call — it covers only the timestamp check and the record, so it can never add contention to
-    // the EC/WMI transaction the way a lock spanning <see cref="IProfileTarget.Apply"/> would.
+    // across the port call OR the memory write — it covers only the timestamp check and the record, so it can
+    // never add contention to the EC/WMI transaction (or invert the target's _state lock) the way a lock spanning
+    // <see cref="IProfileTarget.Apply"/> or <see cref="IProfileTarget.Remember"/> would.
     private readonly Lock _gate = new();
     private PerformanceProfile? _lastApplied;   // the profile last WRITTEN, or null before any write
     private DateTime _lastWriteAt;              // when that write was taken
@@ -212,19 +213,26 @@ public sealed class SwitchProfile(IProfileTarget target, IProfileAnnouncer annou
         // result — the caller sees success, no error, and no announcement.
         if (!force)
         {
+            PerformanceProfile? coalesced = null;
             lock (_gate)
             {
-                if (IsCoalesced(_lastApplied, _lastWriteAt, _clock(), profile))
-                {
-                    // A PERSISTENT switch still records what landed. The memory is a record of the mode the
-                    // machine is IN, and it is in this one — the record was made by the write this call is
-                    // deduplicating against, but it must survive a pick that arrives as a persistent switch (a
-                    // transient restore does not Remember, and a user's later pick of the same mode should leave
-                    // the slot naming it). The ANNOUNCEMENT is deliberately skipped, which is the whole point: no
-                    // second palette flash.
-                    if (!transient) target.Remember(_lastApplied!);
-                    return _lastApplied;
-                }
+                if (IsCoalesced(_lastApplied, _lastWriteAt, _clock(), profile)) coalesced = _lastApplied;
+            }
+            if (coalesced is not null)
+            {
+                // A PERSISTENT switch still records what landed. The memory is a record of the mode the machine
+                // is IN, and it is in this one — the record was made by the write this call is deduplicating
+                // against, but it must survive a pick that arrives as a persistent switch (a transient restore
+                // does not Remember, and a user's later pick of the same mode should leave the slot naming it).
+                // The ANNOUNCEMENT is deliberately skipped, which is the whole point: no second palette flash.
+                //
+                // REMEMBER IS OUTSIDE _gate, and that is a lock-order rule, not tidiness: the target's memory
+                // lives behind LaptopService._state, and the source-change path calls this use case WHILE holding
+                // _state (SyncPowerSource -> RecomputeOnAc -> ApplyStoredMode). Calling Remember under _gate would
+                // be _gate -> _state there and _state -> _gate on the other thread, the classic inversion. The
+                // lock now covers only the check it was introduced for.
+                if (!transient) target.Remember(coalesced);
+                return coalesced;
             }
         }
 
