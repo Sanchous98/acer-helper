@@ -70,19 +70,38 @@ public static class HardwareAccess
         new("60-acer-helper.rules",
             ["/etc/udev/rules.d/60-acer-helper.rules", "/usr/lib/udev/rules.d/60-acer-helper.rules"],
             false,
+            "0644",
             "consent.write_access_group"),
         new("acer-helper-smu-perms.service",
             ["/etc/systemd/system/acer-helper-smu-perms.service"],
             false,
+            "0644",
             "consent.write_access_smu_unit"),
         new("acer-helper.conf",
             ["/etc/tmpfiles.d/acer-helper.conf"],
             false,
+            "0644",
             "consent.tmpfiles"),
         new("acer-helper-modprobe.conf",
             ["/etc/modprobe.d/acer-helper.conf"],
             true,
+            "0644",
             "consent.acer_wmi_options"),
+        new("acer-helper-gpu-oc",
+            ["/usr/local/libexec/acer-helper-gpu-oc"],
+            false,
+            "0755",
+            "consent.gpu_oc_helper"),
+        new("acer-helper-gpu-oc.service",
+            ["/etc/systemd/system/acer-helper-gpu-oc.service"],
+            false,
+            "0644",
+            "consent.gpu_oc_units"),
+        new("acer-helper-gpu-oc.path",
+            ["/etc/systemd/system/acer-helper-gpu-oc.path"],
+            false,
+            "0644",
+            "consent.gpu_oc_path"),
     ];
 
     /// <summary>One bundled file, everything an install of it needs to know. A type rather than a tuple for one
@@ -95,7 +114,8 @@ public static class HardwareAccess
     /// localization key (see <see cref="Loc"/>) whose English sentence is a format string with one placeholder,
     /// the group the permissions are handed to — not every entry uses it (a driver parameter is granted to
     /// nobody).</param>
-    private sealed record InstallerFile(string Bundled, string[] Installed, bool AcerOnly, string Description);
+    private sealed record InstallerFile(string Bundled, string[] Installed, bool AcerOnly, string Mode,
+                                        string Description);
 
     /// <summary>The group the installed files hand the controls to, as a constant because the consent prompt has to
     /// NAME it ("write access for the &lt;group&gt; group") and the packaging files spell it out in a dozen places.
@@ -344,7 +364,7 @@ public static class HardwareAccess
                 if (source == null) { error = "bundled rules not found"; return AccessInstall.Failed; }
                 var staged = Path.Combine(stage.FullName, file.Bundled);
                 File.Copy(source, staged, overwrite: true);
-                installs.Add($"install -m0644 '{staged}' '{file.Installed[0]}'");
+                installs.Add($"install -m{file.Mode} '{staged}' '{file.Installed[0]}'");
                 if (file.AcerOnly) stagedOptionsFile = staged;   // the file whose parameters have to be made live
             }
 
@@ -353,7 +373,9 @@ public static class HardwareAccess
                 " && udevadm trigger --subsystem-match=power_supply --subsystem-match=leds --subsystem-match=platform-profile " +
                 "--subsystem-match=platform --subsystem-match=input --subsystem-match=hidraw --subsystem-match=hwmon" +
                 " && systemd-tmpfiles --create /etc/tmpfiles.d/acer-helper.conf" +
-                " && " + SmuPermissionsStep;   // the SMU grant: applied now AND enabled for every boot
+                " && " + SmuPermissionsStep +   // the SMU grant: applied now AND enabled for every boot
+                " && ((systemctl enable acer-helper-gpu-oc.service acer-helper-gpu-oc.path" +
+                " && systemctl restart acer-helper-gpu-oc.path) || true)";   // the privileged GPU-offset helper
             if (applicable.Any(f => f.AcerOnly))
                 script += " && (/usr/sbin/modprobe -r acer_wmi && /usr/sbin/modprobe acer_wmi) || true";
 

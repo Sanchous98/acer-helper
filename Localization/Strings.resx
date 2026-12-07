@@ -399,6 +399,15 @@
   <data name="consent.acer_wmi_options" xml:space="preserve">
     <value>An options line for the acer-wmi kernel driver: it is loaded with predator_v4=1 and force_caps=7200, which is what enables the five Acer performance profiles, the fan telemetry and the fan-speed control (PWM) on a model the driver's own device table does not know. This changes how the driver behaves at load rather than granting a file permission, and if the module is in use it takes effect only after you restart the computer.</value>
   </data>
+  <data name="consent.gpu_oc_helper" xml:space="preserve">
+    <value>A small root helper at /usr/local/libexec/acer-helper-gpu-oc. NVML refuses NVIDIA core/memory clock offsets to an unprivileged process, so the app writes the requested offsets to /var/lib/acer-helper/gpu-oc and this helper applies them as root through NVML. It accepts only two integers, validates them against NVML's ranges, writes the offsets and checks the read-back; it runs no other command.</value>
+  </data>
+  <data name="consent.gpu_oc_units" xml:space="preserve">
+    <value>A systemd service that runs the GPU-offset helper when the app writes a request and once at boot. The request file is writable by the {0} group, which already has the same root-level access the rest of this install grants.</value>
+  </data>
+  <data name="consent.gpu_oc_path" xml:space="preserve">
+    <value>The path unit that watches /var/lib/acer-helper/gpu-oc: the app's write starts the privileged helper, so offset changes apply immediately instead of waiting for a reboot or a polling timer.</value>
+  </data>
   <data name="cardwire.enable" xml:space="preserve">
     <value>Use the discrete GPU</value>
   </data>

@@ -9,7 +9,7 @@
     <AssemblyName>AcerHelper</AssemblyName>
     <RootNamespace>AcerHelper</RootNamespace>
     <Product>Acer Helper</Product>
-    <Version>0.39.11</Version>
+    <Version>0.39.12</Version>
 
     <AvaloniaUseCompiledBindingsByDefault>true</AvaloniaUseCompiledBindingsByDefault>
     <!-- The Windows WMI layer talks to the WMI COM API directly via source-generated COM interop
@@ -66,6 +66,12 @@
     <Content Include="packaging\acer-helper-smu-perms.service" Link="acer-helper-smu-perms.service"
              CopyToOutputDirectory="PreserveNewest" CopyToPublishDirectory="PreserveNewest" />
     <Content Include="packaging\acer-helper-modprobe.conf" Link="acer-helper-modprobe.conf"
+             CopyToOutputDirectory="PreserveNewest" CopyToPublishDirectory="PreserveNewest" />
+    <Content Include="packaging\acer-helper-gpu-oc" Link="acer-helper-gpu-oc"
+             CopyToOutputDirectory="PreserveNewest" CopyToPublishDirectory="PreserveNewest" />
+    <Content Include="packaging\acer-helper-gpu-oc.service" Link="acer-helper-gpu-oc.service"
+             CopyToOutputDirectory="PreserveNewest" CopyToPublishDirectory="PreserveNewest" />
+    <Content Include="packaging\acer-helper-gpu-oc.path" Link="acer-helper-gpu-oc.path"
              CopyToOutputDirectory="PreserveNewest" CopyToPublishDirectory="PreserveNewest" />
     <!-- KDE Wayland positions a toplevel itself; KdePlacement installs and loads this KWin script. -->
     <Content Include="packaging\kwin\acer-helper-position\metadata.json"

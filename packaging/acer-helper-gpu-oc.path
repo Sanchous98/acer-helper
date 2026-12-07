@@ -1,0 +1,12 @@
+# AcerHelper — run the NVIDIA GPU offset helper when the app writes a request.
+# Installed by "Grant hardware access" and enabled at boot.
+
+[Unit]
+Description=Acer Helper — watch for NVIDIA GPU clock offset requests
+
+[Path]
+PathChanged=/var/lib/acer-helper/gpu-oc
+Unit=acer-helper-gpu-oc.service
+
+[Install]
+WantedBy=multi-user.target

@@ -54,8 +54,15 @@ internal sealed unsafe partial class NvidiaGpu : IGpuOverclock, IDisposable
     private const int DeviceNameBufferSize = 96;
 
     private readonly NvidiaGpuPolicy _policy;
+    private volatile string? _helperError;
+    private readonly bool _useHelper;
+    private int _requestSeq;
 
-    private NvidiaGpu(NvidiaGpuPolicy policy) => _policy = policy;
+    private NvidiaGpu(NvidiaGpuPolicy policy)
+    {
+        _policy = policy;
+        _useHelper = !Environment.IsPrivilegedProcess && GpuOffsetHelper.Installed;
+    }
 
     /// <summary>
     /// Probe for a controllable NVIDIA dGPU. Returns null — the feature is hidden and the UI drops the GPU section
@@ -120,8 +127,36 @@ internal sealed unsafe partial class NvidiaGpu : IGpuOverclock, IDisposable
     public string Name => _policy.Name;
     public (int Min, int Max) CoreRange => _policy.CoreRange;
     public (int Min, int Max) MemRange => _policy.MemRange;
-    public string? LastError => _policy.LastError;
-    public bool Set(int coreMhz, int memMhz) => _policy.Set(coreMhz, memMhz);
+    public string? LastError => _useHelper ? _helperError : _policy.LastError;
+
+    /// <summary>Apply the pair. Unprivileged, the write is delegated to the installed root helper: the request is
+    /// staged immediately (so the caller's order in a mode re-apply is preserved) and the helper's verified answer
+    /// is collected in the background, where it becomes LastError. Privileged, or without the helper, NVML is
+    /// called directly. True means the request was staged (or NVML reported success), not that a background
+    /// helper has already finished.</summary>
+    public bool Set(int coreMhz, int memMhz)
+    {
+        if (_useHelper)
+        {
+            var seq = Interlocked.Increment(ref _requestSeq);
+            if (!GpuOffsetHelper.Request(coreMhz, memMhz, out var nonce, out var requestError))
+            {
+                if (seq == Volatile.Read(ref _requestSeq)) _helperError = requestError;
+                return false;
+            }
+            _helperError = null;
+            _ = Task.Run(() =>
+            {
+                var result = GpuOffsetHelper.Wait(nonce, TimeSpan.FromSeconds(8), out var error);
+                if (seq == Volatile.Read(ref _requestSeq))
+                    _helperError = result == GpuOffsetHelper.Result.Ok ? null : error;
+            });
+            return true;
+        }
+
+        _helperError = null;
+        return _policy.Set(coreMhz, memMhz);
+    }
 
     /// <summary>Shut NVML down. Best effort, and it releases only the library's own state — no offset, clock or
     /// power setting is touched on the way out, so a disposed port leaves the driver exactly as it found it.

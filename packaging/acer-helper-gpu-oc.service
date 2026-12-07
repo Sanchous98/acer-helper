@@ -1,0 +1,16 @@
+# AcerHelper — apply the NVIDIA GPU clock offsets as root.
+# Installed by "Grant hardware access"; the path unit triggers it when the app
+# writes /var/lib/acer-helper/gpu-oc, and it is enabled at boot so the last
+# request survives a reboot.
+
+[Unit]
+Description=Acer Helper — apply NVIDIA GPU clock offsets
+After=systemd-modules-load.service
+ConditionPathExists=/var/lib/acer-helper/gpu-oc
+
+[Service]
+Type=oneshot
+ExecStart=/usr/local/libexec/acer-helper-gpu-oc
+
+[Install]
+WantedBy=multi-user.target

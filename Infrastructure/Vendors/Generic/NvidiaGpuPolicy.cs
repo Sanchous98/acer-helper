@@ -265,8 +265,8 @@ internal sealed class NvidiaGpuPolicy : IGpuOverclock
     internal static string Describe(int code, string what) => code switch
     {
         NvmlNoPermission =>
-            $"Setting the {what} clock offset needs hardware access NVML refused (NVML_ERROR_NO_PERMISSION, {code}) — "
-            + "grant the app's hardware-access install, or run it as root.",
+            $"Setting the {what} clock offset was refused by NVML (NVML_ERROR_NO_PERMISSION, {code}). "
+            + "Use Grant hardware access to install the GPU-offset helper, or run the app as root.",
         NvmlNotSupported or NvmlFreqNotSupported =>
             $"The driver does not support the {what} clock offset on this GPU (NVML_ERROR_NOT_SUPPORTED, {code}).",
         NvmlNotFound =>

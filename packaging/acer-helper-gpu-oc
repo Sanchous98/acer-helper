@@ -1,0 +1,127 @@
+#!/usr/bin/python3
+# AcerHelper — apply the NVIDIA GPU core/memory VF offsets as root.
+#
+# Installed by "Grant hardware access" as /usr/local/libexec/acer-helper-gpu-oc
+# (root:root 0755) and run by acer-helper-gpu-oc.service, triggered by the
+# path unit when the app writes /var/lib/acer-helper/gpu-oc.
+#
+# NVML refuses Set*ClkVfOffset to an unprivileged process with
+# NVML_ERROR_NO_PERMISSION (4) even though /dev/nvidia* is world-writable.
+# This helper is the privileged half: it reads two integers from a fixed path,
+# validates them against NVML's ranges, writes them, and verifies the read-back.
+#
+# Request:  <nonce> <core_mhz> <mem_mhz>
+# Status:   <nonce> ok <core> <mem>   |   <nonce> error <message>
+
+import ctypes
+import os
+import sys
+import tempfile
+
+REQUEST = "/var/lib/acer-helper/gpu-oc"
+STATUS = "/var/lib/acer-helper/gpu-oc.status"
+NVML = "libnvidia-ml.so.1"
+
+lib = None
+device = None
+nonce = "unknown"
+
+
+def write_status(text):
+    try:
+        fd, tmp = tempfile.mkstemp(prefix=".gpu-oc.status.", dir=os.path.dirname(STATUS))
+        with os.fdopen(fd, "w") as f:
+            f.write(text + "\n")
+        os.chmod(tmp, 0o644)
+        os.replace(tmp, STATUS)
+    except Exception as e:
+        print(f"acer-helper-gpu-oc: could not write status: {e}", file=sys.stderr)
+
+
+def fail(message):
+    write_status(f"{nonce} error {message}")
+    print(f"acer-helper-gpu-oc: {message}", file=sys.stderr)
+    sys.exit(1)
+
+
+def check(rc, what):
+    if rc != 0:
+        fail(f"{what}: NVML error {rc}")
+
+
+def main():
+    global lib, device, nonce
+
+    if os.geteuid() != 0:
+        fail("not running as root")
+
+    try:
+        with open(REQUEST, "r") as f:
+            tokens = f.read().split()
+    except OSError as e:
+        fail(f"cannot read {REQUEST}: {e}")
+
+    if len(tokens) != 3:
+        fail(f"bad request in {REQUEST}: expected '<nonce> <core> <mem>'")
+    nonce = tokens[0]
+    try:
+        core = int(tokens[1])
+        mem = int(tokens[2])
+    except ValueError:
+        fail(f"bad request in {REQUEST}: offsets must be integers")
+
+    try:
+        lib = ctypes.CDLL(NVML)
+    except OSError as e:
+        fail(f"cannot load {NVML}: {e}")
+
+    check(lib.nvmlInit_v2(), "nvmlInit_v2")
+    count = ctypes.c_uint()
+    check(lib.nvmlDeviceGetCount_v2(ctypes.byref(count)), "nvmlDeviceGetCount_v2")
+    if count.value < 1:
+        fail("no NVIDIA device visible")
+    device = ctypes.c_void_p()
+    check(lib.nvmlDeviceGetHandleByIndex_v2(0, ctypes.byref(device)),
+          "nvmlDeviceGetHandleByIndex_v2")
+
+    cmin = ctypes.c_int()
+    cmax = ctypes.c_int()
+    mmin = ctypes.c_int()
+    mmax = ctypes.c_int()
+    check(lib.nvmlDeviceGetGpcClkMinMaxVfOffset(device, ctypes.byref(cmin), ctypes.byref(cmax)),
+          "read core offset range")
+    check(lib.nvmlDeviceGetMemClkMinMaxVfOffset(device, ctypes.byref(mmin), ctypes.byref(mmax)),
+          "read memory offset range")
+    if not (cmin.value <= core <= cmax.value):
+        fail(f"core offset {core} MHz outside {cmin.value}..{cmax.value}")
+    if not (mmin.value <= mem <= mmax.value):
+        fail(f"memory offset {mem} MHz outside {mmin.value}..{mmax.value}")
+
+    check(lib.nvmlDeviceSetGpcClkVfOffset(device, core), "set core offset")
+    check(lib.nvmlDeviceSetMemClkVfOffset(device, mem), "set memory offset")
+
+    got_core = ctypes.c_int()
+    got_mem = ctypes.c_int()
+    check(lib.nvmlDeviceGetGpcClkVfOffset(device, ctypes.byref(got_core)), "read core offset")
+    check(lib.nvmlDeviceGetMemClkVfOffset(device, ctypes.byref(got_mem)), "read memory offset")
+    if got_core.value != core:
+        fail(f"core offset read back as {got_core.value}, expected {core}")
+    if got_mem.value != mem:
+        fail(f"memory offset read back as {got_mem.value}, expected {mem}")
+
+    write_status(f"{nonce} ok {core} {mem}")
+
+
+if __name__ == "__main__":
+    try:
+        main()
+    except SystemExit:
+        raise
+    except Exception as e:
+        fail(str(e))
+    finally:
+        if lib is not None:
+            try:
+                lib.nvmlShutdown()
+            except Exception:
+                pass
