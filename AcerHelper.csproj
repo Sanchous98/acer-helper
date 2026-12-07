@@ -9,7 +9,7 @@
     <AssemblyName>AcerHelper</AssemblyName>
     <RootNamespace>AcerHelper</RootNamespace>
     <Product>Acer Helper</Product>
-    <Version>0.39.12</Version>
+    <Version>0.39.14</Version>
 
     <AvaloniaUseCompiledBindingsByDefault>true</AvaloniaUseCompiledBindingsByDefault>
     <!-- The Windows WMI layer talks to the WMI COM API directly via source-generated COM interop
@@ -72,6 +72,14 @@
     <Content Include="packaging\acer-helper-gpu-oc.service" Link="acer-helper-gpu-oc.service"
              CopyToOutputDirectory="PreserveNewest" CopyToPublishDirectory="PreserveNewest" />
     <Content Include="packaging\acer-helper-gpu-oc.path" Link="acer-helper-gpu-oc.path"
+             CopyToOutputDirectory="PreserveNewest" CopyToPublishDirectory="PreserveNewest" />
+    <!-- Bazzite TuneD overrides: keep the distro tuning but drop platform_profile so TuneD does not overwrite the
+         performance profile this app restores on power-source changes. Offered only where those profiles exist. -->
+    <Content Include="packaging\tuned-balanced-bazzite.conf" Link="tuned-balanced-bazzite.conf"
+             CopyToOutputDirectory="PreserveNewest" CopyToPublishDirectory="PreserveNewest" />
+    <Content Include="packaging\tuned-powersave-bazzite.conf" Link="tuned-powersave-bazzite.conf"
+             CopyToOutputDirectory="PreserveNewest" CopyToPublishDirectory="PreserveNewest" />
+    <Content Include="packaging\tuned-throughput-performance-bazzite.conf" Link="tuned-throughput-performance-bazzite.conf"
              CopyToOutputDirectory="PreserveNewest" CopyToPublishDirectory="PreserveNewest" />
     <!-- KDE Wayland positions a toplevel itself; KdePlacement installs and loads this KWin script. -->
     <Content Include="packaging\kwin\acer-helper-position\metadata.json"

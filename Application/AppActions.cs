@@ -6,7 +6,8 @@ namespace AcerHelper.Application;
 /// WHY A BUNDLE RATHER THAN INDIVIDUAL PARAMETERS. The existing applied-edit use cases are handed to the
 /// controller one by one, and that is right for six of them: each is the one action of its section. This family is
 /// different — it is the app-level shell (Turbo and the hotkey, preferences, the battery rows, the refresh pass's
-/// two ticks) and it is a dozen members. Spreading them across the controller's constructor would make that
+/// two ticks, the post-install profile re-assert) and it is a dozen members. Spreading them across the
+/// controller's constructor would make that
 /// constructor a positional list long enough to transpose by accident; grouping them here keeps the constructor
 /// short and lets the container build the set once. The type itself names nothing infrastructure-shaped: every
 /// member is one of the use cases declared in this layer.
@@ -27,6 +28,7 @@ public sealed record AppActions(
     SyncPowerSource SyncPowerSource,
     ApplyCustom ApplyCustom,
     SetSourceProfile SourceProfile,
+    ReassertSourceProfile ReassertProfile,
     SetBatteryToggle BatteryToggle,
     SetBatteryChoice BatteryChoice,
     SetBlueLight BlueLight);

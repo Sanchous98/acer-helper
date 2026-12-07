@@ -599,7 +599,21 @@ internal sealed class AppController
         // be shown.
         if (!await _windows.ConfirmHardwareAccessAsync()) return;
 
-        var (outcome, err) = await Task.Run(() => { var r = HardwareAccess.Install(out var e); return (r, e); });
+        var (outcome, err, profileErr) = await Task.Run(() =>
+        {
+            var r = HardwareAccess.Install(out var e);
+            // The install restarts TuneD only when the Bazzite overrides are part of it, and that restart can
+            // write the OLD profile's platform_profile once while unloading it. The app owns that attribute now,
+            // so put the live source's remembered mode back before the UI says the install is done. The installer
+            // answers whether the TuneD step was part of THIS machine's install; without it nothing touched the
+            // profile. Idempotent when the hardware already holds the target. A refusal is returned, not
+            // swallowed: the install may have succeeded, but the mode it was supposed to leave behind did not
+            // land, and the bell is where that must be visible.
+            var pe = r != HardwareAccess.AccessInstall.Failed && HardwareAccess.TunedOverridesApply()
+                ? ReassertRememberedProfile()
+                : null;
+            return (r, e, pe);
+        });
         Dispatcher.UIThread.Post(() =>
         {
             switch (outcome)
@@ -610,6 +624,7 @@ internal sealed class AppController
                     _accessRebootPending = false;   // a retry that took clears the reboot state for good
                     _vm.ClearHardwareAccess();      // ...and takes the entry off the bell, whichever one it was
                     Notify(Loc.T("access.granted_restart"));
+                    if (profileErr != null) NotifyError(Loc.T("access.profile_failed") + Err(profileErr));
                     break;
                 // The files are in /etc but the parameters are not live: acer_wmi could not be reloaded (in use,
                 // or — worse — unloaded and then not loaded back, which leaves profiles, fans and temperatures
@@ -629,12 +644,29 @@ internal sealed class AppController
                     _accessRebootPending = true;   // remembered so a language rebuild re-states the condition
                     _vm.SetHardwareAccessRebootPending(RequestHardwareAccess);   // and the retry travels with it
                     Notify(Loc.T("access.granted_reboot"));
+                    if (profileErr != null) NotifyError(Loc.T("access.profile_failed") + Err(profileErr));
                     break;
                 default:
                     NotifyError(Loc.T("access.failed") + Err(err));
                     break;
             }
         });
+    }
+
+    /// <summary>Put the live source's remembered performance mode back after an install that reloaded TuneD.
+    /// Runs OFF the UI thread, from the same <see cref="Task.Run"/> as the install.
+    ///
+    /// WHY THIS IS NEEDED AT ALL: TuneD's own reload unapplies the profile it had loaded, and that unapply writes
+    /// the platform profile it saved on the way in. On this machine the legacy ACPI alias fans that write out to
+    /// acer-wmi, so the app's remembered Eco/Performance can be replaced by Balanced at the exact moment the
+    /// consent install succeeds. The overrides stop every FUTURE TuneD profile switch from doing it; this puts
+    /// back the one mode the reload just disturbed. The operation is <see cref="ReassertSourceProfile"/> — apply
+    /// the stored mode, do NOT re-remember it — and a port refusal is returned so the caller can put it behind
+    /// the bell: the install may be complete while the profile it was supposed to leave behind is not.</summary>
+    private string? ReassertRememberedProfile()
+    {
+        try { _actions.ReassertProfile.Run(); return null; }
+        catch (PortWriteFailedException ex) { return ex.Message; }
     }
 
     private static void OpenUrl(string url)

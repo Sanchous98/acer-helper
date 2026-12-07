@@ -369,6 +369,9 @@
   <data name="access.granted_reboot" xml:space="preserve">
     <value>Доступ к оборудованию предоставлен — драйвер acer-wmi не удалось перезагрузить, поэтому новые параметры модуля вступят в силу после перезагрузки системы.</value>
   </data>
+  <data name="access.profile_failed" xml:space="preserve">
+    <value>Доступ к оборудованию предоставлен, но сохранённый профиль производительности не удалось восстановить</value>
+  </data>
   <data name="access.reboot_pending" xml:space="preserve">
     <value>Перезагрузите компьютер, чтобы включить разблокированные функции (нажмите, чтобы повторить попытку).</value>
   </data>
@@ -407,6 +410,15 @@
   </data>
   <data name="consent.gpu_oc_path" xml:space="preserve">
     <value>Path-юнит, который следит за /var/lib/acer-helper/gpu-oc: запись приложения запускает привилегированный хелпер, поэтому изменения смещений применяются сразу, а не ждут перезагрузки или таймера опроса.</value>
+  </data>
+  <data name="consent.tuned_balanced_bazzite" xml:space="preserve">
+    <value>Переопределение профиля TuneD в /etc/tuned/profiles/balanced-bazzite/tuned.conf. Оно сохраняет настройки Bazzite, но убирает platform_profile, чтобы TuneD больше не заменял профиль производительности Acer, который приложение применяет при смене источника питания.</value>
+  </data>
+  <data name="consent.tuned_powersave_bazzite" xml:space="preserve">
+    <value>Переопределение профиля TuneD в /etc/tuned/profiles/powersave-bazzite/tuned.conf. Оно сохраняет энергосберегающие настройки Bazzite, но убирает platform_profile, чтобы TuneD больше не заменял профиль производительности Acer, который приложение применяет при смене источника питания.</value>
+  </data>
+  <data name="consent.tuned_throughput_performance_bazzite" xml:space="preserve">
+    <value>Переопределение профиля TuneD в /etc/tuned/profiles/throughput-performance-bazzite/tuned.conf. Оно сохраняет настройки производительности Bazzite, но убирает platform_profile, чтобы TuneD больше не заменял профиль производительности Acer, который приложение применяет при смене источника питания.</value>
   </data>
   <data name="cardwire.enable" xml:space="preserve">
     <value>Использовать дискретную видеокарту</value>

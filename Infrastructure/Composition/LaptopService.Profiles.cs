@@ -105,7 +105,9 @@ public sealed partial class LaptopService
     /// the slow <c>AcerPowerSourceSchedule</c> read. This is what separates USB-C Power Delivery from the barrel
     /// charger, which the OS alone cannot: on a machine whose EC channel said <see cref="PowerSource.UsbC"/> the
     /// effective source is forced to "battery-like" (see <see cref="RecomputeOnAc"/>), so the profile set is the
-    /// battery one — the owner's rule. <see cref="PowerSource.Unknown"/> is
+    /// battery one — the owner's rule. A move WITHIN that battery-like pair (USB-C to/from the battery) does not
+    /// change the effective class, so the live source's remembered mode is re-asserted explicitly: an external
+    /// profile writer can reset it on the power transition. <see cref="PowerSource.Unknown"/> is
     /// IGNORED (the last named reading is kept): a transient failed read must not flap the profiles, and the
     /// battery card hides the row for it. On a machine with no EC channel this is never called (the adapter stays
     /// null) and the OS answer stands. Runs OFF the UI thread, like <see cref="SyncPowerSource"/>.</summary>
@@ -115,8 +117,27 @@ public sealed partial class LaptopService
         lock (_state)
         {
             if (_adapter == source) return;
+            var previousAdapter = _adapter;
+            var previousEffective = _onAc;
             _adapter = source;
             RecomputeOnAc();
+
+            // USB-C and the battery are BOTH battery-like under the owner's rule, so moving between them leaves
+            // the effective class unchanged and RecomputeOnAc returns without restoring the slot. Another writer
+            // can still reset the platform profile on that power transition — the measured case is TuneD on
+            // Bazzite, whose balanced profile writes the legacy ACPI alias on the same event and the alias fans
+            // out to acer-wmi (the reported bug: the remembered Eco became Balanced when USB-C was plugged or
+            // unplugged) — so re-assert the live source's remembered mode here. Restricted to the battery-like
+            // pair: a Battery->Barrel move before the OS has reported AC must NOT pre-apply the battery slot,
+            // because the OS transition will apply the AC slot a moment later. ApplyStoredMode is flash-free when
+            // the hardware already holds the target.
+            if (previousEffective == _onAc && _onAc == false
+                && previousAdapter is PowerSource.UsbC or PowerSource.Battery
+                && _adapter is PowerSource.UsbC or PowerSource.Battery)
+            {
+                try { ApplyStoredMode(force: true); }
+                catch (PortWriteFailedException) { /* the next pass re-syncs */ }
+            }
         }
     }
 
@@ -496,6 +517,10 @@ public sealed partial class LaptopService
     /// reached by the use case.</summary>
     void ISourceProfileTarget.ApplyStoredMode() => ApplyStoredMode();
 
+    /// <summary>As above, bypassing the local-write coalescing window: the caller has evidence the hardware was
+    /// changed externally, so a recent local write of the same target is not proof the machine is still in it.</summary>
+    void ISourceProfileTarget.ForceApplyStoredMode() => ApplyStoredMode(force: true);
+
     // ---- the power-source sync contract (Application/ProfilePower.cs) ----
 
     /// <summary>Record the OS's own "external power" reading and recompute the effective source, which seeds or
@@ -550,8 +575,12 @@ public sealed partial class LaptopService
     /// <summary>Apply the live source's remembered mode. "Nothing to do" — no port, nothing remembered, already in
     /// that mode — returns normally; a PRESENT profile port's refusal THROWS
     /// <see cref="PortWriteFailedException"/>, which each caller catches on its own terms (the Options row shows
-    /// the message, the refresh loop swallows it).</summary>
-    private void ApplyStoredMode()
+    /// the message, the refresh loop swallows it).
+    ///
+    /// <paramref name="force"/> skips the use case's local-write coalescing window. It is for a transition where
+    /// the hardware may have been reset by someone else (the USB-C/battery re-assert, the TuneD reload after the
+    /// consent install); the port-read guard above still keeps an already-correct machine flash-free.</summary>
+    private void ApplyStoredMode(bool force = false)
     {
         var pp = device.PowerProfiles;
         if (pp == null) return;
@@ -613,11 +642,11 @@ public sealed partial class LaptopService
         if (wantTurbo)
         {
             if (KindOf(current) == ProfileKind.Turbo) return;   // already in Turbo -> nothing to do
-            ProfileSwitch.Run(turbo!, transient: true);         // a present port's refusal throws to the caller
+            ProfileSwitch.Run(turbo!, transient: true, force: force);   // a present port's refusal throws
             return;
         }
         if (current?.Id == baseP.Id) return;          // already in the remembered base profile
-        ProfileSwitch.Run(baseP, transient: true);    // a present port's refusal throws to the caller
+        ProfileSwitch.Run(baseP, transient: true, force: force);    // a present port's refusal throws
     }
 
     // ---- the performance-hotkey contract (Application/ProfilePower.cs) ----

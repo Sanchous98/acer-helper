@@ -72,6 +72,7 @@ public sealed class LaptopServiceFixture
     public SetBatteryToggle SetBatteryToggle { get; }
     public SetBatteryChoice SetBatteryChoice { get; }
     public SetSourceProfile SetSourceProfile { get; }
+    public ReassertSourceProfile ReassertProfile { get; }
     public SyncPowerSource SyncPowerSource { get; }
     public ApplyCustom ApplyCustom { get; }
     public ApplyModeFan ApplyModeFan { get; }
@@ -113,7 +114,7 @@ public sealed class LaptopServiceFixture
     /// current <see cref="SetTurbo"/>.</summary>
     public AppActions Actions => new(Startup, SetTurbo, TogglePerformance, SetTurboToggles, SetClamshell, SetAutostart,
         SetLanguage, SetKeyboardBrightness, EvaluateClamshell, SyncPowerSource, ApplyCustom, SetSourceProfile,
-        SetBatteryToggle, SetBatteryChoice, SetBlueLight);
+        ReassertProfile, SetBatteryToggle, SetBatteryChoice, SetBlueLight);
 
     /// <summary>The power-profiles port, when <see cref="Power"/> or <see cref="WithProfiles"/> created one.</summary>
     public FakePowerProfiles? Pp { get; private set; }
@@ -155,6 +156,7 @@ public sealed class LaptopServiceFixture
         SetBatteryToggle = new SetBatteryToggle(Service);
         SetBatteryChoice = new SetBatteryChoice(Service);
         SetSourceProfile = new SetSourceProfile(Service);
+        ReassertProfile = new ReassertSourceProfile(Service);
         SyncPowerSource = new SyncPowerSource(Service);
         ApplyCustom = new ApplyCustom(Service);
         ApplyModeFan = new ApplyModeFan(Service);

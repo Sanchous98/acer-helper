@@ -154,6 +154,15 @@ public interface ISourceProfileTarget
     /// row) and as a SYSTEM path (the refresh loop's source change), so the catch belongs to each caller: the row
     /// shows the message, the loop swallows it.</summary>
     void ApplyStoredMode();
+
+    /// <summary>As <see cref="ApplyStoredMode"/>, but bypassing the local-write coalescing window. The caller has
+    /// evidence the hardware was changed EXTERNALLY (another power daemon reloading its profile, or a typed-source
+    /// transition on a machine where an external writer reset the mode), so a recent local write of the same
+    /// target must not
+    /// suppress the restore: the machine the write was made on is no longer the machine in front of us. The
+    /// port-read guard still decides whether any write is actually needed, so an already-correct machine stays
+    /// flash-free.</summary>
+    void ForceApplyStoredMode();
 }
 
 /// <summary>Pinning a profile to a power source as a use case: remember the choice for that source, and apply it
@@ -184,6 +193,22 @@ public sealed class SetSourceProfile(ISourceProfileTarget target)
         if (target.SourceIsLive(onAc)) target.ApplyStoredMode();
         return true;
     }
+}
+
+/// <summary>Re-apply the live source's remembered mode WITHOUT changing the memory. The distinction from
+/// <see cref="SetSourceProfile"/> is the whole point: that action is how a CHOICE is stored, and it re-derives how
+/// Turbo is represented (a flag over a preserved/seeded base). This one only restores what is already stored, so
+/// a Turbo stored as an ordinary base is not silently rewritten into a flag with a guessed base.
+///
+/// WHEN THIS IS NEEDED. A source transition that the effective AC/battery model does not see (USB-C to/from the
+/// battery) can still be preceded by an external write from another power daemon on the same event, and the app
+/// has to put its remembered mode back. The per-source restore inside the service cannot be asked directly by the
+/// UI (the layer that owns the memory exposes it through this contract), so the operation is named here, like
+/// every other action. A port refusal still throws <see cref="PortWriteFailedException"/>; the caller decides
+/// whether that is a user-facing failure or the refresh loop's next pass.</summary>
+public sealed class ReassertSourceProfile(ISourceProfileTarget target)
+{
+    public void Run() => target.ForceApplyStoredMode();
 }
 
 /// <summary>What keeping the per-source memory in sync with telemetry needs from whoever owns the effective

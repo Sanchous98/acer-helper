@@ -5,13 +5,15 @@ using AcerHelper.Localization;
 namespace AcerHelper.Infrastructure;
 
 /// <summary>Linux-only: installs the udev rules, the tmpfiles.d entry, the systemd unit that re-applies the SMU
-/// mailbox grant at every boot, and (on an Acer) the modprobe.d options file bundled next to the app (AppImage
-/// case — a sandbox-free binary can call pkexec directly) into /etc via a single polkit prompt, so the root-only
-/// control nodes become writable by the user's group and, where it applies, the acer-wmi Predator/Nitro features
-/// are actually present at module load. A native RPM install already ships the rules (under
-/// /usr/lib/udev/rules.d), so the action is offered when an installed copy of some applicable file differs from
-/// the bundled bytes OR when the permission those files grant is missing on the running machine (a grant can be
-/// lost at boot without a single file changing — see <see cref="RulesNeeded"/> and
+/// mailbox grant at every boot, the privileged GPU-offset helper, (on an Acer) the modprobe.d options file, and
+/// (where Bazzite's TuneD profiles are present) the TuneD overrides that stop the distro from writing
+/// <c>platform_profile</c> — all bundled next to the app (AppImage case — a sandbox-free binary can call pkexec
+/// directly) and installed into /etc via a single polkit prompt, so the root-only control nodes become writable
+/// by the user's group, where it applies the acer-wmi Predator/Nitro features are actually present at module
+/// load, and the app remains the sole owner of the performance profile. A native RPM install already ships the
+/// rules (under /usr/lib/udev/rules.d), so the action is offered when an installed copy of some applicable file
+/// differs from the bundled bytes OR when the permission those files grant is missing on the running machine (a
+/// grant can be lost at boot without a single file changing — see <see cref="RulesNeeded"/> and
 /// <see cref="SmuMailboxAccess"/>). No-op on Windows (no udev). Cross-platform file so the all-platforms callers
 /// don't trip CA1416.
 ///
@@ -69,39 +71,59 @@ public static class HardwareAccess
     [
         new("60-acer-helper.rules",
             ["/etc/udev/rules.d/60-acer-helper.rules", "/usr/lib/udev/rules.d/60-acer-helper.rules"],
-            false,
+            false, false,
             "0644",
             "consent.write_access_group"),
         new("acer-helper-smu-perms.service",
             ["/etc/systemd/system/acer-helper-smu-perms.service"],
-            false,
+            false, false,
             "0644",
             "consent.write_access_smu_unit"),
         new("acer-helper.conf",
             ["/etc/tmpfiles.d/acer-helper.conf"],
-            false,
+            false, false,
             "0644",
             "consent.tmpfiles"),
         new("acer-helper-modprobe.conf",
             ["/etc/modprobe.d/acer-helper.conf"],
-            true,
+            true, false,
             "0644",
             "consent.acer_wmi_options"),
         new("acer-helper-gpu-oc",
             ["/usr/local/libexec/acer-helper-gpu-oc"],
-            false,
+            false, false,
             "0755",
             "consent.gpu_oc_helper"),
         new("acer-helper-gpu-oc.service",
             ["/etc/systemd/system/acer-helper-gpu-oc.service"],
-            false,
+            false, false,
             "0644",
             "consent.gpu_oc_units"),
         new("acer-helper-gpu-oc.path",
             ["/etc/systemd/system/acer-helper-gpu-oc.path"],
-            false,
+            false, false,
             "0644",
             "consent.gpu_oc_path"),
+        // Bazzite's TuneD profiles set [acpi] platform_profile=balanced and tuned-ppd re-applies it on every
+        // AC/battery transition. On an Acer that write goes through the legacy ACPI alias, which fans out to
+        // acer-wmi and replaces the mode this app remembered for the power source (the reported USB-C bug). These
+        // overrides keep the Bazzite tuning and drop only platform_profile, so the app stays its sole owner.
+        // Offered only on a machine that actually has the Bazzite profiles (see BazziteTunedProfilesPresent).
+        new("tuned-balanced-bazzite.conf",
+            ["/etc/tuned/profiles/balanced-bazzite/tuned.conf"],
+            false, true,
+            "0644",
+            "consent.tuned_balanced_bazzite"),
+        new("tuned-powersave-bazzite.conf",
+            ["/etc/tuned/profiles/powersave-bazzite/tuned.conf"],
+            false, true,
+            "0644",
+            "consent.tuned_powersave_bazzite"),
+        new("tuned-throughput-performance-bazzite.conf",
+            ["/etc/tuned/profiles/throughput-performance-bazzite/tuned.conf"],
+            false, true,
+            "0644",
+            "consent.tuned_throughput_performance_bazzite"),
     ];
 
     /// <summary>One bundled file, everything an install of it needs to know. A type rather than a tuple for one
@@ -110,12 +132,15 @@ public static class HardwareAccess
     /// <param name="Bundled">The file's name in the publish output / AppImage, read from <c>AppContext.BaseDirectory</c>.</param>
     /// <param name="Installed">Every location an installed copy can occupy, the first being where this install writes.</param>
     /// <param name="AcerOnly">Whether the file applies to Acer machines alone — see the table's remarks.</param>
+    /// <param name="BazziteTunedOnly">Whether the file is a TuneD override that only makes sense on a machine
+    /// whose distro ships the Bazzite profiles (see <see cref="BazziteTunedProfilesPresent"/>). A machine without
+    /// them is not offered the row and does not get the file, because the override would shadow nothing.</param>
     /// <param name="Description">What installing this file grants, in the words the user consents to. A neutral
     /// localization key (see <see cref="Loc"/>) whose English sentence is a format string with one placeholder,
     /// the group the permissions are handed to — not every entry uses it (a driver parameter is granted to
     /// nobody).</param>
-    private sealed record InstallerFile(string Bundled, string[] Installed, bool AcerOnly, string Mode,
-                                        string Description);
+    private sealed record InstallerFile(string Bundled, string[] Installed, bool AcerOnly, bool BazziteTunedOnly,
+                                        string Mode, string Description);
 
     /// <summary>The group the installed files hand the controls to, as a constant because the consent prompt has to
     /// NAME it ("write access for the &lt;group&gt; group") and the packaging files spell it out in a dozen places.
@@ -130,15 +155,49 @@ public static class HardwareAccess
     /// cross-platform file, and the vendor types are per-OS).</summary>
     private const string DmiVendorPath = "/sys/devices/virtual/dmi/id/sys_vendor";
 
-    /// <summary>The bundled files that apply to a machine, given whether it is an Acer: the split above, as one
-    /// pure function. Both entry points read it, so the offer and the install cannot disagree about which files
-    /// this machine gets, and the rule can be pinned by a test without a DMI to fake or an /etc to prepare.</summary>
+    /// <summary>The bundled files that apply to a machine: the one decision both entry points read, so the offer
+    /// and the install cannot disagree about which files this machine gets. TWO machine facts feed it — the DMI
+    /// vendor (Acer-only files) and whether the distro ships the Bazzite TuneD profiles (the overrides) — and the
+    /// two-argument overload below is the pure part the suite pins without a DMI to fake or an /etc to prepare.
+    ///
+    /// THE BAZZITE SPLIT. TuneD is present on many distros, but only Bazzite ships the named profiles these
+    /// overrides shadow; installing them elsewhere would create profiles nothing selects and would put three
+    /// unrelated rows in that machine's consent prompt. The check is the base profile's own file, not a distro
+    /// name: a machine that actually has it is the machine the override is for.</summary>
     private static IEnumerable<InstallerFile> Applicable(bool isAcer)
-        => Files.Where(f => !f.AcerOnly || isAcer);
+        => Applicable(isAcer, BazziteTunedProfilesPresent());
+
+    /// <summary>The two machine facts as one testable filter. The no-argument overload above is what production
+    /// reads; this one exists so the suite can pin both sides of the Bazzite split without a TuneD installation.</summary>
+    private static IEnumerable<InstallerFile> Applicable(bool isAcer, bool bazziteTuned)
+        => Files.Where(f => (!f.AcerOnly || isAcer) && (!f.BazziteTunedOnly || bazziteTuned));
+
+    /// <summary>Whether this machine's distro ships the Bazzite TuneD profiles the overrides shadow. Read from
+    /// the DISTRO's copy (`/usr/lib`), never from `/etc`: an override we installed there must not keep the offer
+    /// alive after a Bazzite update removes or renames the base profile it includes and whose script it names. The
+    /// override is only meaningful while that base exists, so the base is the fact.</summary>
+    private static bool BazziteTunedProfilesPresent()
+        => File.Exists("/usr/lib/tuned/profiles/balanced-bazzite/tuned.conf");
+
+    /// <summary>Whether THIS machine's applicable install includes the Bazzite TuneD overrides (and therefore
+    /// restarts TuneD). The UI reads this after a successful install to decide whether the remembered performance
+    /// profile has to be re-asserted: on a machine without the overrides no TuneD reload touched the profile, so
+    /// there is nothing to put back. Kept here rather than re-derived at the call site, so the answer is the same
+    /// table and the same two machine facts the install itself used.</summary>
+    internal static bool TunedOverridesApply() => Applicable(IsAcer()).Any(f => f.BazziteTunedOnly);
 
     /// <summary>The same decision, projected to names for the test suite (see <see cref="Applicable"/>).</summary>
     internal static IEnumerable<string> ApplicableBundledNames(bool isAcer)
         => Applicable(isAcer).Select(f => f.Bundled);
+
+    /// <summary>As <see cref="ApplicableBundledNames(bool)"/> with the Bazzite fact supplied, for the suite's
+    /// both-sides test (the host running the suite may or may not be a Bazzite machine).</summary>
+    internal static IEnumerable<string> ApplicableBundledNames(bool isAcer, bool bazziteTuned)
+        => Applicable(isAcer, bazziteTuned).Select(f => f.Bundled);
+
+    /// <summary>The bundled names that are Bazzite TuneD overrides, for the suite's split test.</summary>
+    internal static IReadOnlyList<string> BazziteTunedBundledNames()
+        => Files.Where(f => f.BazziteTunedOnly).Select(f => f.Bundled).ToArray();
 
     /// <summary>The consent prompt's rows, one per entry this machine's install will place, IN THE INSTALLER'S OWN
     /// ORDER and already localized — this is the prompt's entire content, so the user reads exactly the set that is
@@ -164,7 +223,12 @@ public static class HardwareAccess
     /// itself (see <c>HardwareAccessConsentTests</c>, which counts against <see cref="ApplicableBundledNames"/>
     /// as well).</summary>
     internal static IReadOnlyList<(string Bundled, string Description)> DescribedEntries(bool isAcer)
-        => Applicable(isAcer).Select(f => (f.Bundled, f.Description)).ToArray();
+        => DescribedEntries(isAcer, BazziteTunedProfilesPresent());
+
+    /// <summary>As <see cref="DescribedEntries(bool)"/> with the Bazzite fact supplied, so the suite can assert
+    /// that the TuneD overrides carry their own translated sentences even on a non-Bazzite test host.</summary>
+    internal static IReadOnlyList<(string Bundled, string Description)> DescribedEntries(bool isAcer, bool bazziteTuned)
+        => Applicable(isAcer, bazziteTuned).Select(f => (f.Bundled, f.Description)).ToArray();
 
     /// <summary>True when we should offer "Grant hardware access": Linux, the applicable bundled files present
     /// (i.e. running from the AppImage/publish, not a rules-less build), and EITHER at least one of them with no
@@ -287,6 +351,17 @@ public static class HardwareAccess
         "((systemctl daemon-reload && systemctl enable " + SmuPermissionsUnit
         + " && systemctl restart " + SmuPermissionsUnit + ") || true)";
 
+    /// <summary>Reload TuneD after its Bazzite profile overrides land. The running daemon holds the profile it
+    /// loaded BEFORE the overrides existed, and that old in-memory profile still carries
+    /// <c>[acpi] platform_profile</c>; waiting for the next power-source switch would let it write Balanced one
+    /// last time. A restart loads the override now. The restart's own unapply can write the old value once on the
+    /// way out — that is why <c>AppController</c> re-asserts the remembered profile right after the install
+    /// returns, and why this step is best-effort (`|| true`, parenthesised so it cannot swallow the rest of the
+    /// chain): a machine where systemd cannot restart TuneD still has the files, and the next profile reload picks
+    /// them up.</summary>
+    private const string TunedRestartStep =
+        "((systemctl try-restart tuned.service) || true)";
+
     /// <summary>Where the kernel reports the parameters a LOADED module was given, one file per parameter
     /// (<c>predator_v4</c>, <c>force_caps</c>, …). World-readable, and the only place that says what the module
     /// is actually running with — see <see cref="ParametersAreLive"/>.</summary>
@@ -364,11 +439,15 @@ public static class HardwareAccess
                 if (source == null) { error = "bundled rules not found"; return AccessInstall.Failed; }
                 var staged = Path.Combine(stage.FullName, file.Bundled);
                 File.Copy(source, staged, overwrite: true);
-                installs.Add($"install -m{file.Mode} '{staged}' '{file.Installed[0]}'");
+                // -D creates the parent directories TuneD's profile overrides need; it is a no-op for the flat
+                // files, so one spelling serves both.
+                installs.Add($"install -D -m{file.Mode} '{staged}' '{file.Installed[0]}'");
                 if (file.AcerOnly) stagedOptionsFile = staged;   // the file whose parameters have to be made live
             }
 
-            var script = string.Join(" && ", installs) +
+            var script = string.Join(" && ", installs);
+            if (applicable.Any(f => f.BazziteTunedOnly)) script += " && " + TunedRestartStep;
+            script +=
                 " && udevadm control --reload-rules" +
                 " && udevadm trigger --subsystem-match=power_supply --subsystem-match=leds --subsystem-match=platform-profile " +
                 "--subsystem-match=platform --subsystem-match=input --subsystem-match=hidraw --subsystem-match=hwmon" +

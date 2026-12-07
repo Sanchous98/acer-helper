@@ -72,28 +72,28 @@ public class HardwareAccessWiringTests
     }
 
     /// <summary>The bundled names must be exactly the packaging files whose only purpose is the installer. The
-    /// real risk is the direction that has no other symptom: a permission/options file ADDED to
-    /// <c>packaging/</c> and never listed in <c>HardwareAccess</c> is a file that <c>RulesNeeded()</c> does not
-    /// know exists — the install then "succeeds" without it and the access it was written to grant silently does
-    /// not exist. The selector is the extension (.rules, .conf, .service) rather than a hard-coded list of names:
-    /// packaging/ also holds AppImage and MSI layout files (AppRun, the .desktop, the .png, the .wxs), which are
-    /// nobody's bundled input, and only these three extensions mean "installed into /etc".
+    /// real risk is the direction that has no other symptom: an installer file ADDED to <c>packaging/</c> and
+    /// never listed in <c>HardwareAccess</c> is a file that <c>RulesNeeded()</c> does not know exists — the install
+    /// then "succeeds" without it and what it was written to do silently does not happen.
     ///
-    /// <c>.service</c> is one of them because of the SMU permission grant's own history: a grant that has to be
-    /// re-applied at every boot cannot be a udev rule on this machine (the driver comes from the initramfs), so
-    /// the deterministic half is a systemd unit, and the unit reaches /etc through exactly this installer.
+    /// THE SELECTOR IS "EVERYTHING BUT THE LAYOUT FILES", not an extension allowlist. The previous allowlist
+    /// (.rules, .conf, .service) stopped describing the directory when the privileged GPU helper (an extensionless
+    /// executable) and its <c>.path</c> unit landed; the installer then carried files this guard could not see.
+    /// The four names below are the AppImage/MSI LAYOUT, not installed inputs: <c>AppRun</c> is the AppImage entry
+    /// point, the .desktop/.png are its launcher icon, and the .wxs is the Windows MSI source. Everything else
+    /// directly under <c>packaging/</c> is installed by <c>HardwareAccess</c> and must appear in the table. A new
+    /// packaging file therefore forces a decision: install it (add the entry) or declare it layout (add it here).
     ///
     /// MUTATION-VERIFIED: with the unit in the installer's table, deleting that entry reddens this row alone
-    /// among the packaging-file guards — it is the direction with no other symptom, which is why the extension
-    /// had to be added here in the same change as the file.</summary>
+    /// among the packaging-file guards — it is the direction with no other symptom.</summary>
     [Fact]
-    public void EveryPackagingPermissionFileIsInTheInstallersBundledList()
+    public void EveryPackagingInstallerFileIsInTheInstallersBundledList()
     {
+        string[] layout = ["AppRun", "acer-helper.desktop", "acer-helper.png", "AcerHelper.wxs"];
+
         var onDisk = Directory.EnumerateFiles(Path.Combine(Root(), "packaging"))
             .Select(Path.GetFileName)
-            .Where(n => n!.EndsWith(".rules", StringComparison.Ordinal)
-                        || n.EndsWith(".conf", StringComparison.Ordinal)
-                        || n.EndsWith(".service", StringComparison.Ordinal))
+            .Where(n => n != null && !layout.Contains(n, StringComparer.Ordinal))
             .Select(n => n!)
             .OrderBy(n => n, StringComparer.Ordinal)
             .ToArray();
@@ -132,16 +132,33 @@ public class HardwareAccessWiringTests
         var moduleFile = all.Where(n => Source($"packaging/{n}").Contains("options acer_wmi", StringComparison.Ordinal)).ToArray();
         Assert.Single(moduleFile);
 
+        // The Bazzite TuneD overrides are the second machine fact. On a host that does not have those profiles
+        // they are not offered at all; on one that does, they join the set for either kind of machine.
+        var tuned = HardwareAccess.BazziteTunedBundledNames();
+        Assert.NotEmpty(tuned);
+        Assert.All(tuned, n => Assert.Contains(n, all));
+        var plain = all.Except(tuned).ToArray();
+
         // An Acer gets everything, unchanged from before the gate existed.
         Assert.Equal(all.OrderBy(n => n, StringComparer.Ordinal),
-                     HardwareAccess.ApplicableBundledNames(isAcer: true).OrderBy(n => n, StringComparer.Ordinal));
+                     HardwareAccess.ApplicableBundledNames(isAcer: true, bazziteTuned: true)
+                                    .OrderBy(n => n, StringComparer.Ordinal));
+        Assert.Equal(plain.OrderBy(n => n, StringComparer.Ordinal),
+                     HardwareAccess.ApplicableBundledNames(isAcer: true, bazziteTuned: false)
+                                    .OrderBy(n => n, StringComparer.Ordinal));
 
         // A machine that is not an Acer keeps the offer — the vendor-neutral files — and not the options line.
-        var nonAcer = HardwareAccess.ApplicableBundledNames(isAcer: false).ToArray();
+        var nonAcer = HardwareAccess.ApplicableBundledNames(isAcer: false, bazziteTuned: false).ToArray();
         Assert.NotEmpty(nonAcer);
         Assert.DoesNotContain(moduleFile[0], nonAcer);
-        Assert.Equal(all.Except(moduleFile).OrderBy(n => n, StringComparer.Ordinal),
+        Assert.Empty(tuned.Intersect(nonAcer));
+        Assert.Equal(plain.Except(moduleFile).OrderBy(n => n, StringComparer.Ordinal),
                      nonAcer.OrderBy(n => n, StringComparer.Ordinal));
+
+        // With Bazzite's profiles present the same split holds, plus the three overrides on both machines.
+        var nonAcerBazzite = HardwareAccess.ApplicableBundledNames(isAcer: false, bazziteTuned: true).ToArray();
+        Assert.All(tuned, n => Assert.Contains(n, nonAcerBazzite));
+        Assert.DoesNotContain(moduleFile[0], nonAcerBazzite);
     }
 
     /// <summary>THE OUTCOME IS READ FROM THE KERNEL, NOT FROM THE RELOAD'S EXIT STATUS, and that is the whole

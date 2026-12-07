@@ -369,6 +369,9 @@
   <data name="access.granted_reboot" xml:space="preserve">
     <value>Hardware access granted — the acer-wmi driver could not be reloaded, so the new module settings take effect after a reboot.</value>
   </data>
+  <data name="access.profile_failed" xml:space="preserve">
+    <value>Hardware access was granted, but the remembered performance profile could not be restored</value>
+  </data>
   <data name="access.reboot_pending" xml:space="preserve">
     <value>Restart your computer to finish enabling the unlocked controls (click to retry).</value>
   </data>
@@ -407,6 +410,15 @@
   </data>
   <data name="consent.gpu_oc_path" xml:space="preserve">
     <value>The path unit that watches /var/lib/acer-helper/gpu-oc: the app's write starts the privileged helper, so offset changes apply immediately instead of waiting for a reboot or a polling timer.</value>
+  </data>
+  <data name="consent.tuned_balanced_bazzite" xml:space="preserve">
+    <value>A TuneD profile override at /etc/tuned/profiles/balanced-bazzite/tuned.conf. It keeps Bazzite's balanced tuning but drops platform_profile, so TuneD no longer replaces the Acer performance profile this app applies when the power source changes.</value>
+  </data>
+  <data name="consent.tuned_powersave_bazzite" xml:space="preserve">
+    <value>A TuneD profile override at /etc/tuned/profiles/powersave-bazzite/tuned.conf. It keeps Bazzite's power-saver tuning but drops platform_profile, so TuneD no longer replaces the Acer performance profile this app applies when the power source changes.</value>
+  </data>
+  <data name="consent.tuned_throughput_performance_bazzite" xml:space="preserve">
+    <value>A TuneD profile override at /etc/tuned/profiles/throughput-performance-bazzite/tuned.conf. It keeps Bazzite's performance tuning but drops platform_profile, so TuneD no longer replaces the Acer performance profile this app applies when the power source changes.</value>
   </data>
   <data name="cardwire.enable" xml:space="preserve">
     <value>Use the discrete GPU</value>

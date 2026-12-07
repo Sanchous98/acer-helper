@@ -193,8 +193,15 @@ public sealed class SwitchProfile(IProfileTarget target, IProfileAnnouncer annou
     /// palette flash). This is the local-write dedup the port-read guard cannot provide; see the window's comment.
     /// A different target always writes. <paramref name="transient"/> is deliberately NOT part of the key: the
     /// per-source restore and a manual pick of the same target are the same physical write and must coalesce
-    /// across it, which is exactly the owner's plug-in-then-pick race.</summary>
-    public PerformanceProfile? Run(PerformanceProfile profile, bool transient = false)
+    /// across it, which is exactly the owner's plug-in-then-pick race.
+    ///
+    /// <paramref name="force"/> SKIPS THE COALESCING WINDOW, and only a caller with evidence that the hardware was
+    /// changed EXTERNALLY should pass it. The window assumes the machine is still in the mode we just wrote; that
+    /// assumption is false after another power daemon's post-install reload or a typed-source transition on a
+    /// machine where an external writer reset the profile. Coalescing there would return success for a machine
+    /// that is no longer in the target. The port-read guard is untouched, so a forced call still writes nothing
+    /// when the port already reports the target.</summary>
+    public PerformanceProfile? Run(PerformanceProfile profile, bool transient = false, bool force = false)
     {
         if (!target.CanApply(profile)) return null;
 
@@ -203,17 +210,21 @@ public sealed class SwitchProfile(IProfileTarget target, IProfileAnnouncer annou
         // was recorded (what landed on the port), so a backend whose Apply maps a request to a different profile
         // still dedups against the real one. Returning the already-applied profile is the honest "already in it"
         // result — the caller sees success, no error, and no announcement.
-        lock (_gate)
+        if (!force)
         {
-            if (IsCoalesced(_lastApplied, _lastWriteAt, _clock(), profile))
+            lock (_gate)
             {
-                // A PERSISTENT switch still records what landed. The memory is a record of the mode the machine
-                // is IN, and it is in this one — the record was made by the write this call is deduplicating
-                // against, but it must survive a pick that arrives as a persistent switch (a transient restore
-                // does not Remember, and a user's later pick of the same mode should leave the slot naming it).
-                // The ANNOUNCEMENT is deliberately skipped, which is the whole point: no second palette flash.
-                if (!transient) target.Remember(_lastApplied!);
-                return _lastApplied;
+                if (IsCoalesced(_lastApplied, _lastWriteAt, _clock(), profile))
+                {
+                    // A PERSISTENT switch still records what landed. The memory is a record of the mode the
+                    // machine is IN, and it is in this one — the record was made by the write this call is
+                    // deduplicating against, but it must survive a pick that arrives as a persistent switch (a
+                    // transient restore does not Remember, and a user's later pick of the same mode should leave
+                    // the slot naming it). The ANNOUNCEMENT is deliberately skipped, which is the whole point: no
+                    // second palette flash.
+                    if (!transient) target.Remember(_lastApplied!);
+                    return _lastApplied;
+                }
             }
         }
 

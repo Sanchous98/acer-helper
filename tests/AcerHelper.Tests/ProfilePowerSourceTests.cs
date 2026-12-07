@@ -318,4 +318,67 @@ public class ProfilePowerSourceTests
         Assert.Contains("eco", f.Pp!.SetCallIds);
         Assert.Equal("eco", f.Store.Settings.OnBattery.BaseId);
     }
+
+    /// <summary>USB-C and the battery are the SAME effective class, so moving between them does not trigger
+    /// <c>RecomputeOnAc</c>'s restore. An external profile writer (the distro's power daemon is the measured case)
+    /// can still reset the platform profile on that transition, so <see cref="LaptopService.SetPowerAdapter"/>
+    /// re-asserts the live slot explicitly. This is the reported bug: the remembered Eco became Balanced when the
+    /// USB-C cable was pulled.</summary>
+    [Fact]
+    public void UsbCToBattery_ReassertsTheRememberedBatteryProfile()
+    {
+        var f = Gated(new Settings { OnBattery = new ProfileMemory { BaseId = "eco" } },
+                      current: TestProfiles.Balanced);
+
+        f.SyncPowerSource.Run(OnAc);                      // the OS sees external power (USB-C)
+        f.Service.SetPowerAdapter(PowerSource.UsbC);      // the EC types it as USB-C
+        f.Pp!.SetCalls.Clear();                           // ignore that first restoration
+        f.Pp.CurrentProfile = TestProfiles.Balanced;      // the external writer reset the mode on the transition
+
+        f.Service.SetPowerAdapter(PowerSource.Battery);   // unplug: still battery-like, so Recompute is silent
+
+        Assert.Equal(["eco"], f.Pp.SetCallIds);
+        Assert.Equal("eco", f.Pp.CurrentProfile?.Id);
+    }
+
+    /// <summary>The same re-assert must stay FLASH-FREE when the hardware already holds the remembered mode —
+    /// the port-read guard in <c>ApplyStoredMode</c> is what makes a USB-C plug/unplug that changes nothing
+    /// physically write nothing.</summary>
+    [Fact]
+    public void UsbCToBattery_WhenAlreadyInTheRememberedMode_DoesNotWrite()
+    {
+        var f = Gated(new Settings { OnBattery = new ProfileMemory { BaseId = "eco" } },
+                      current: TestProfiles.Balanced);
+
+        f.SyncPowerSource.Run(OnAc);
+        f.Service.SetPowerAdapter(PowerSource.UsbC);
+        f.Pp!.SetCalls.Clear();                           // the machine is now in Eco, the remembered mode
+
+        f.Service.SetPowerAdapter(PowerSource.Battery);
+
+        Assert.Empty(f.Pp.SetCalls);
+    }
+
+    /// <summary>A Battery→Barrel move can arrive at the 5 s typed-source poll BEFORE the OS reports AC. That
+    /// transition is not within the battery-like pair, so it must NOT pre-apply the battery slot; the OS's own
+    /// transition then applies the AC slot exactly once. Without this restriction the barrel plug would write
+    /// the battery profile and then the AC profile — the double application the owner reported.</summary>
+    [Fact]
+    public void BatteryToBarrelBeforeTheOsSeesAc_DoesNotPreApplyTheBatterySlot()
+    {
+        var f = Gated(new Settings
+        {
+            OnAc = new ProfileMemory { BaseId = "performance" },
+            OnBattery = new ProfileMemory { BaseId = "eco" },
+        }, current: TestProfiles.Balanced);
+
+        f.Service.SetPowerAdapter(PowerSource.Battery);   // first sight: seeded/restored as the battery source
+        f.Pp!.SetCalls.Clear();
+
+        f.Service.SetPowerAdapter(PowerSource.Barrel);    // OS still says battery: no AC slot yet
+        Assert.Empty(f.Pp.SetCalls);
+
+        f.SyncPowerSource.Run(OnAc);                      // the OS catches up: the AC slot is applied once
+        Assert.Equal(["performance"], f.Pp.SetCallIds);
+    }
 }

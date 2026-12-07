@@ -158,6 +158,7 @@ internal static class CompositionRoot
         services.AddSingleton(sp => new TogglePerformance(sp.GetRequiredService<ITogglePerformanceTarget>(),
             sp.GetRequiredService<SetTurbo>(), sp.GetRequiredService<SwitchProfile>()));
         services.AddSingleton(sp => new SetSourceProfile(sp.GetRequiredService<ISourceProfileTarget>()));
+        services.AddSingleton(sp => new ReassertSourceProfile(sp.GetRequiredService<ISourceProfileTarget>()));
         services.AddSingleton(sp => new SyncPowerSource(sp.GetRequiredService<IPowerSourceSyncTarget>()));
         services.AddSingleton(sp => new ApplyCustom(sp.GetRequiredService<IFanDriveTarget>()));
         services.AddSingleton(sp => new AppActions(
@@ -173,6 +174,7 @@ internal static class CompositionRoot
             sp.GetRequiredService<SyncPowerSource>(),
             sp.GetRequiredService<ApplyCustom>(),
             sp.GetRequiredService<SetSourceProfile>(),
+            sp.GetRequiredService<ReassertSourceProfile>(),
             sp.GetRequiredService<SetBatteryToggle>(),
             sp.GetRequiredService<SetBatteryChoice>(),
             sp.GetRequiredService<SetBlueLight>()));

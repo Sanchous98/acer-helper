@@ -102,6 +102,33 @@ public class HardwareAccessConsentTests
                          + "prompt would be blank, and the permission would be asked for in silence");
     }
 
+    /// <summary>The Bazzite TuneD overrides are only offered on a machine that has those profiles, so a CI host
+    /// without them would otherwise never look at their three descriptions. This asserts the entries themselves —
+    /// the same table, with the Bazzite fact forced on — carry distinct, translated sentences, so the prompt
+    /// cannot grow a blank row on the one distro where the files are actually installed.</summary>
+    [Theory]
+    [InlineData(true)]
+    [InlineData(false)]
+    public void EveryBazziteTunedOverrideCarriesItsOwnTranslatedDescription(bool isAcer)
+    {
+        var tuned = HardwareAccess.BazziteTunedBundledNames();
+        Assert.NotEmpty(tuned);
+
+        var entries = HardwareAccess.DescribedEntries(isAcer, bazziteTuned: true)
+                                      .Where(e => tuned.Contains(e.Bundled))
+                                      .ToArray();
+
+        Assert.Equal(tuned.Count, entries.Length);
+        Assert.Equal(entries.Length, entries.Select(e => e.Description).Distinct().Count());
+        foreach (var (bundled, description) in entries)
+        {
+            Assert.False(string.IsNullOrWhiteSpace(description),
+                         $"'{bundled}' has no description — its consent row would be blank");
+            Assert.True(Loc.Ru(description) is not null,
+                        $"'{bundled}' has no Russian sentence, so the Russian build would show it in English");
+        }
+    }
+
     /// <summary>THE GUARD THE DESIGN EXISTS FOR: a fourth entry cannot be added without a description. The
     /// compiler already refuses one — <c>Description</c> is a positional member of the <c>InstallerFile</c>
     /// record — but a compiler refusal is silenced by ONE character (<c>string Description = ""</c>), and that
@@ -119,7 +146,7 @@ public class HardwareAccessConsentTests
 
         var parameters = type!.GetConstructors().Single().GetParameters();
 
-        Assert.Equal(["Bundled", "Installed", "AcerOnly", "Description"],
+        Assert.Equal(["Bundled", "Installed", "AcerOnly", "BazziteTunedOnly", "Mode", "Description"],
                      parameters.Select(p => p.Name));
 
         foreach (var p in parameters)
