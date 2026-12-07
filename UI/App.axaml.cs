@@ -28,6 +28,7 @@ public partial class App : Avalonia.Application
             _services = CompositionRoot.Build(desktop);
             _controller = _services.GetRequiredService<AppController>();
             PopupPlacement.Install();
+            KdePlacement.Install();
         }
 
         base.OnFrameworkInitializationCompleted();

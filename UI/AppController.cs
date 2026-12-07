@@ -1071,10 +1071,19 @@ internal sealed class AppController
 
         // The device's own diagnostic is a CONDITION of the machine, not a transient status: it goes behind the
         // bell (wrapped text, persistent) instead of into the footer, where a paragraph used to cover the UI.
+        // A NEW one opens the bell: moving it behind a badge alone is how a message gets lost.
         if (t.Status is { } deviceStatus)
+        {
+            var alreadyShown = false;
+            foreach (var item in _notifications.Items)
+                if (item.Id == NotificationCenter.DeviceStatus) { alreadyShown = true; break; }
             _notifications.Raise(NotificationCenter.DeviceStatus, () => deviceStatus);
+            if (!alreadyShown) _vm.IsNotificationsOpen = true;
+        }
         else
+        {
             _notifications.Retract(NotificationCenter.DeviceStatus);
+        }
 
         _vm.Refresh(t.Current, t.Selectable, t.TurboToggles, t.Base, t.Sensors, status: null);
         // The lighting section's own honesty line: is the RGB transport answering? It reads what the writer
@@ -1112,13 +1121,21 @@ internal sealed class AppController
 
     private void Notify(string text) => _vm.Status = text;
 
-    /// <summary>A failed operation: persistent, behind the bell. UI-thread only; use <see cref="PostError"/> from a
-    /// pool task. Successes keep using the transient status line.</summary>
-    private void NotifyError(string text) => _notifications.Raise(NotificationCenter.OperationError, () => text);
+    /// <summary>A failed operation: persistent, behind the bell, and the bell opens on the first one — a hidden
+    /// badge is not a report. UI-thread only; use <see cref="PostError"/> from a pool task.</summary>
+    private void NotifyError(string text)
+    {
+        _notifications.Raise(NotificationCenter.OperationError, () => text);
+        _vm.IsNotificationsOpen = true;
+    }
 
     /// <summary>As <see cref="NotifyError"/>, for a body running on the thread pool.</summary>
     private void PostError(Func<string> text)
-        => Dispatcher.UIThread.Post(() => _notifications.Raise(NotificationCenter.OperationError, text));
+        => Dispatcher.UIThread.Post(() =>
+        {
+            _notifications.Raise(NotificationCenter.OperationError, text);
+            _vm.IsNotificationsOpen = true;
+        });
 
     /// <summary>Progress from a body running on the thread pool (see <see cref="StartUpdate"/>): the string is
     /// BUILT on the UI thread (Loc may be swapped by a live language rebuild there) and applied there too, so the

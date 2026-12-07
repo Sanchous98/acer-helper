@@ -1,0 +1,12 @@
+{
+  "KPlugin": {
+    "Name": "Acer Helper Position",
+    "Description": "Anchor the Acer Helper flyout to the bottom-right corner",
+    "Icon": "preferences-system-windows",
+    "Id": "acer-helper-position",
+    "Version": "1.0"
+  },
+  "KPackageStructure": "KWin/Script",
+  "X-Plasma-API": "javascript",
+  "X-Plasma-MainScript": "code/main.js"
+}

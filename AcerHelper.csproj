@@ -67,6 +67,13 @@
              CopyToOutputDirectory="PreserveNewest" CopyToPublishDirectory="PreserveNewest" />
     <Content Include="packaging\acer-helper-modprobe.conf" Link="acer-helper-modprobe.conf"
              CopyToOutputDirectory="PreserveNewest" CopyToPublishDirectory="PreserveNewest" />
+    <!-- KDE Wayland positions a toplevel itself; KdePlacement installs and loads this KWin script. -->
+    <Content Include="packaging\kwin\acer-helper-position\metadata.json"
+             Link="kwin\acer-helper-position\metadata.json"
+             CopyToOutputDirectory="PreserveNewest" CopyToPublishDirectory="PreserveNewest" />
+    <Content Include="packaging\kwin\acer-helper-position\code\main.js"
+             Link="kwin\acer-helper-position\code\main.js"
+             CopyToOutputDirectory="PreserveNewest" CopyToPublishDirectory="PreserveNewest" />
   </ItemGroup>
 
   <!-- The tests live in their own project under tests/, but the SDK's implicit **/*.cs glob would otherwise
