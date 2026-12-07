@@ -50,6 +50,16 @@ public sealed class NotificationCenter : ObservableObject
     /// member of it is retired by.</summary>
     public const string UpdateIdPrefix = "update:";
 
+    /// <summary>The one diagnostic message the Linux device carries (a capability note: which Acer features the
+    /// mainline driver exposes). It used to be written into the footer's status line, where a paragraph wrapped
+    /// over the UI; it is a condition of the machine, so it belongs behind the bell like the others.</summary>
+    public const string DeviceStatus = "device-status";
+
+    /// <summary>A failed operation (profile switch, GPU offsets, undervolt, install, update). One entry, refreshed
+    /// by the latest failure: the user needs to see the error, not a stack of every transient refusal. Successes
+    /// keep using the transient status line.</summary>
+    public const string OperationError = "error:operation";
+
     /// <summary>The update condition's id, keyed by the VERSION it is about. That is what makes the id a
     /// statement about the condition rather than about the feature: the periodic re-check of the same release
     /// refreshes this entry, while a newer release is a new condition and reaches the user even if the previous
@@ -115,6 +125,14 @@ public sealed class NotificationCenter : ObservableObject
     public void Ignore(string id)
     {
         _ignored.Add(id);
+        if (Find(id) is { } entry) Drop(entry);
+    }
+
+    /// <summary>Retract an id without poisoning it: the condition it described is over, so the entry leaves the
+    /// list and a future raise of the same id may reach the user again. The counterpart of <see cref="Ignore"/>,
+    /// which is the USER's dismissal and must not be undone by a source.</summary>
+    public void Retract(string id)
+    {
         if (Find(id) is { } entry) Drop(entry);
     }
 

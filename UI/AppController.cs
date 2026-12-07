@@ -525,7 +525,7 @@ internal sealed class AppController
             _ = Task.Run(async () =>
             {
                 try { await body().ConfigureAwait(false); }
-                catch (Exception ex) { PostNotify(() => Loc.T("update.failed") + Err(ex.Message)); }
+                catch (Exception ex) { PostError(() => Loc.T("update.failed") + Err(ex.Message)); }
                 finally { Dispatcher.UIThread.Post(() => _updating = false); }
             });
         }
@@ -533,7 +533,7 @@ internal sealed class AppController
         {
             // Scheduler refused (rare): release the guard here rather than wedge it, and say so off-blocking.
             _updating = false;
-            PostNotify(() => Loc.T("update.failed"));
+            PostError(() => Loc.T("update.failed"));
         }
     }
 
@@ -541,7 +541,7 @@ internal sealed class AppController
     {
         PostNotify(() => Loc.T("update.downloading"));
         var (ok, err) = await AppImageUpdater.ReplaceAsync(assetUrl).ConfigureAwait(false);
-        if (!ok) { PostNotify(() => Loc.T("update.failed") + Err(err)); return; }
+        if (!ok) { PostError(() => Loc.T("update.failed") + Err(err)); return; }
         // The AppImage is replaced in place; hand the relaunch + quit to the UI thread (the process tree and the
         // application lifetime belong there). Restart spawns the new binary detached, then we exit.
         Dispatcher.UIThread.Post(() => { AppImageUpdater.Restart(); ExitApp(); });
@@ -553,11 +553,11 @@ internal sealed class AppController
     {
         PostNotify(() => Loc.T("update.downloading"));
         var (ok, res) = await WindowsUpdater.DownloadAsync(assetUrl).ConfigureAwait(false);
-        if (!ok) { PostNotify(() => Loc.T("update.failed") + Err(res)); return; }
+        if (!ok) { PostError(() => Loc.T("update.failed") + Err(res)); return; }
 
         PostNotify(() => Loc.T("update.installing"));
         if (WindowsUpdater.InstallAndExit(res!)) Dispatcher.UIThread.Post(ExitApp);
-        else PostNotify(() => Loc.T("update.failed"));
+        else PostError(() => Loc.T("update.failed"));
     }
 
     // Portable/development Windows run: download the release MSI and run it through the Windows Installer, which
@@ -569,12 +569,12 @@ internal sealed class AppController
     {
         PostNotify(() => Loc.T("update.downloading"));
         var (ok, res) = await WindowsUpdater.DownloadAsync(assetUrl).ConfigureAwait(false);
-        if (!ok) { PostNotify(() => Loc.T("update.failed") + Err(res)); return; }
+        if (!ok) { PostError(() => Loc.T("update.failed") + Err(res)); return; }
 
         PostNotify(() => Loc.T("update.installing"));
         if (!await WindowsUpdater.InstallPortableAsync(res!).ConfigureAwait(false))
         {
-            PostNotify(() => Loc.T("update.failed"));
+            PostError(() => Loc.T("update.failed"));
             return;
         }
         // Installed: bring up the new build and step aside. The relaunch is spawned on the UI thread with the
@@ -631,7 +631,7 @@ internal sealed class AppController
                     Notify(Loc.T("access.granted_reboot"));
                     break;
                 default:
-                    Notify(Loc.T("access.failed") + Err(err));
+                    NotifyError(Loc.T("access.failed") + Err(err));
                     break;
             }
         });
@@ -684,11 +684,11 @@ internal sealed class AppController
         try { applied = _switchProfile.Run(p) is not null; }
         catch (PortWriteFailedException ex)
         {
-            Notify(Loc.T("profile.set_failed", Loc.T(p.DisplayName)) + Err(ex.Reason));
+            NotifyError(Loc.T("profile.set_failed", Loc.T(p.DisplayName)) + Err(ex.Reason));
             Refresh();
             return false;
         }
-        if (!applied) Notify(Loc.T("profile.set_failed", Loc.T(p.DisplayName)));
+        if (!applied) NotifyError(Loc.T("profile.set_failed", Loc.T(p.DisplayName)));
         Refresh();
         return applied;
     }
@@ -703,11 +703,11 @@ internal sealed class AppController
         try { applied = _actions.Turbo.Run(on); }
         catch (PortWriteFailedException ex)
         {
-            Notify(Loc.T("profile.turbo_failed") + Err(ex.Reason));
+            NotifyError(Loc.T("profile.turbo_failed") + Err(ex.Reason));
             Refresh();
             return false;
         }
-        if (applied is null) Notify(Loc.T("profile.turbo_failed"));
+        if (applied is null) NotifyError(Loc.T("profile.turbo_failed"));
         Refresh();
         return applied is not null;
     }
@@ -739,7 +739,7 @@ internal sealed class AppController
         _ = Task.Run(() =>
         {
             try { _applyGpuOffsets.Run(new GpuAxisState(core, mem)); }
-            catch (PortWriteFailedException ex) { PostNotify(() => Loc.T("oc.gpu_overclock_failed") + Err(ex.Reason)); }
+            catch (PortWriteFailedException ex) { PostError(() => Loc.T("oc.gpu_overclock_failed") + Err(ex.Reason)); }
         });
     }
 
@@ -753,7 +753,7 @@ internal sealed class AppController
         _ = Task.Run(() =>
         {
             try { _applyGpuPower.Run(level); }
-            catch (PortWriteFailedException ex) { PostNotify(() => Loc.T("oc.gpu_power_failed") + Err(ex.Reason)); }
+            catch (PortWriteFailedException ex) { PostError(() => Loc.T("oc.gpu_power_failed") + Err(ex.Reason)); }
         });
     }
 
@@ -766,7 +766,7 @@ internal sealed class AppController
         _ = Task.Run(() =>
         {
             try { _applyCpuPower.Run(id); }
-            catch (PortWriteFailedException ex) { PostNotify(() => Loc.T("oc.power_mode_failed") + Err(ex.Reason)); }
+            catch (PortWriteFailedException ex) { PostError(() => Loc.T("oc.power_mode_failed") + Err(ex.Reason)); }
         });
     }
 
@@ -784,7 +784,7 @@ internal sealed class AppController
             string? reason = null;
             try { ok = _applyUndervolt.Run(counts).ok; }
             catch (PortWriteFailedException ex) { ok = false; reason = ex.Reason; }
-            if (!ok) Dispatcher.UIThread.Post(() => Notify(Loc.T("uv.failed") + Err(reason)));
+            if (!ok) PostError(() => Loc.T("uv.failed") + Err(reason));
         });
     }
 
@@ -820,7 +820,7 @@ internal sealed class AppController
     private Task AskCardwireGpuAccessAsync() => Task.Run(() =>
     {
         var (ok, error) = _svc.ApplyCardwireGpuAccess();
-        if (!ok) Dispatcher.UIThread.Post(() => Notify(Loc.T("cardwire.failed") + Err(error)));
+        if (!ok) PostError(() => Loc.T("cardwire.failed") + Err(error));
     });
 
     // ---- hotkeys ----
@@ -1069,7 +1069,14 @@ internal sealed class AppController
         if (t.ModeChanged || t.ProfileChanged)
             _lightingCoord.OnStateChanged(t.ProfileChanged, t.Current?.Id, t.Flash, t.Lights!);
 
-        _vm.Refresh(t.Current, t.Selectable, t.TurboToggles, t.Base, t.Sensors, t.Status);
+        // The device's own diagnostic is a CONDITION of the machine, not a transient status: it goes behind the
+        // bell (wrapped text, persistent) instead of into the footer, where a paragraph used to cover the UI.
+        if (t.Status is { } deviceStatus)
+            _notifications.Raise(NotificationCenter.DeviceStatus, () => deviceStatus);
+        else
+            _notifications.Retract(NotificationCenter.DeviceStatus);
+
+        _vm.Refresh(t.Current, t.Selectable, t.TurboToggles, t.Base, t.Sensors, status: null);
         // The lighting section's own honesty line: is the RGB transport answering? It reads what the writer
         // thread recorded on its last write, not the hardware — so a controller that comes back (or one that
         // dies) is reflected here within a pass, with no extra bus traffic.
@@ -1104,6 +1111,14 @@ internal sealed class AppController
     // ---- helpers ----
 
     private void Notify(string text) => _vm.Status = text;
+
+    /// <summary>A failed operation: persistent, behind the bell. UI-thread only; use <see cref="PostError"/> from a
+    /// pool task. Successes keep using the transient status line.</summary>
+    private void NotifyError(string text) => _notifications.Raise(NotificationCenter.OperationError, () => text);
+
+    /// <summary>As <see cref="NotifyError"/>, for a body running on the thread pool.</summary>
+    private void PostError(Func<string> text)
+        => Dispatcher.UIThread.Post(() => _notifications.Raise(NotificationCenter.OperationError, text));
 
     /// <summary>Progress from a body running on the thread pool (see <see cref="StartUpdate"/>): the string is
     /// BUILT on the UI thread (Loc may be swapped by a live language rebuild there) and applied there too, so the
