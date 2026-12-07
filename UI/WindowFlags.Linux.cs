@@ -33,6 +33,8 @@ internal static partial class WindowFlags
     {
         try
         {
+            // Native Wayland has no _NET_WM_STATE and its platform handle is a wl_surface, not an XID.
+            if (PlatformInfo.IsWayland(window)) return;
             if (window.TryGetPlatformHandle()?.Handle is not { } xid || xid == IntPtr.Zero) return;
             if (!Session.TryGet(out var x11)) return;
 

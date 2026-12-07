@@ -104,6 +104,7 @@ internal static class PopupPlacement
         // Window, not TopLevel: in Avalonia 12 a top-level's position lives on Window only, and a popup's parent
         // is always one.
         if (TopLevel.GetTopLevel(popup) is not Window owner) return;
+        if (PlatformInfo.IsWayland(owner)) return;
         if (!ScaledXWayland(owner.RenderScaling)) return;
         if (owner.Screens.Primary is not { } screen) return;
         if (!ScreensDisagreeWithTheWindow(
@@ -127,6 +128,7 @@ internal static class PopupPlacement
     internal static void RecenterDialog(Window dialog)
     {
         if (dialog.Owner is not Window owner) return;
+        if (PlatformInfo.IsWayland(owner)) return;
         var scale = owner.RenderScaling;
         if (!ScaledXWayland(scale)) return;
         if (owner.Screens.Primary is not { } screen) return;

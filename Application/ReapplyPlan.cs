@@ -62,9 +62,15 @@ internal static class ReapplyPlan
     /// re-asserts the hardware, and the mode-switch path repaints after it.</summary>
     internal static IReadOnlyList<ModeAxis> Schedule(ReapplyTrigger trigger) => trigger switch
     {
-        ReapplyTrigger.Startup => [.. ModeAxisTable.All.Where(ModeAxisTable.IsVolatile)],
-        ReapplyTrigger.ModeChange => ModeAxisTable.All,
-        ReapplyTrigger.Resume => [ModeAxis.Lights, .. ModeAxisTable.All.Where(ModeAxisTable.IsVolatile)],
+        // THE CURVE OPTIMIZER IS NOT DRIVEN AUTOMATICALLY ON THIS PLATFORM. Its SMU mailbox write was measured
+        // to wedge amdgpu's SMU when it overlapped the EC and RGB startup traffic (all three together, not any
+        // pair by itself; the failure is a timing race and is not deterministic). The preset stays stored and
+        // the Tuning edit still writes it explicitly; what is removed is the automatic write at boot/resume and
+        // on a mode switch, because those are exactly the moments the other two hardware paths are also busy.
+        // Re-enabling it here needs a proven serialisation with amdgpu's own SMU traffic first.
+        ReapplyTrigger.Startup => [.. ModeAxisTable.All.Where(a => a != ModeAxis.Co && ModeAxisTable.IsVolatile(a))],
+        ReapplyTrigger.ModeChange => ModeAxisTable.All.Where(a => a != ModeAxis.Co).ToArray(),
+        ReapplyTrigger.Resume => [ModeAxis.Lights, .. ModeAxisTable.All.Where(a => a != ModeAxis.Co && ModeAxisTable.IsVolatile(a))],
         _ => throw new ArgumentOutOfRangeException(nameof(trigger), trigger, "a new ReapplyTrigger needs a schedule here"),
     };
 

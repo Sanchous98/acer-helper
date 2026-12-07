@@ -1,5 +1,6 @@
 using System.IO;
 using System.Runtime.InteropServices;
+using AcerHelper.Infrastructure;
 using Microsoft.Win32.SafeHandles;
 
 namespace AcerHelper.Infrastructure.Vendors.Acer;
@@ -55,16 +56,19 @@ internal sealed partial class EneHidController
     // opened in a bad state at boot-with-display (bus busy) would otherwise stay broken until restart.
     private partial bool WriteFeature(byte[] report)
     {
-        if (_dev == null && !OpenTransport()) return false;
-        try
+        lock (HardwareSerial.Gate)
         {
-            // HIDIOCSFEATURE(len) = _IOC(WRITE|READ, 'H', 0x06, len); the report id is byte 0 of the buffer.
-            var request = 0xC0000000u | ((uint)report.Length << 16) | ('H' << 8) | 0x06;
-            if (Ioctl(_dev!.SafeFileHandle, request, report) >= 0) return true;
+            if (_dev == null && !OpenTransport()) return false;
+            try
+            {
+                // HIDIOCSFEATURE(len) = _IOC(WRITE|READ, 'H', 0x06, len); the report id is byte 0 of the buffer.
+                var request = 0xC0000000u | ((uint)report.Length << 16) | ('H' << 8) | 0x06;
+                if (Ioctl(_dev!.SafeFileHandle, request, report) >= 0) return true;
+            }
+            catch { /* fall through to drop the node */ }
+            _dev?.Dispose(); _dev = null;
+            return false;
         }
-        catch { /* fall through to drop the node */ }
-        _dev?.Dispose(); _dev = null;
-        return false;
     }
 
     private partial void CloseTransport() => _dev?.Dispose();

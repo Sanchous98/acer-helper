@@ -28,11 +28,12 @@ internal static class Program
     }
 
     private static AppBuilder BuildAvaloniaApp()
-        => AppBuilder.Configure<App>()
-                     .UsePlatformDetect()
-                     .LogToTrace()
-                     .With(new Win32PlatformOptions
-                     {
-                         WinUICompositionBackdropCornerRadius = 12f
-                     });
+        => PlatformSetup.Configure(
+            AppBuilder.Configure<App>()
+                         .UsePlatformDetect()
+                         .LogToTrace()
+                         .With(new Win32PlatformOptions
+                         {
+                             WinUICompositionBackdropCornerRadius = 12f
+                         }));
 }

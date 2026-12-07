@@ -1,4 +1,5 @@
 using AcerHelper.Domain;
+using AcerHelper.Infrastructure;
 
 namespace AcerHelper.Infrastructure.Vendors.Generic;
 
@@ -89,11 +90,17 @@ internal sealed class RyzenCurveOptimizer : ICurveOptimizer, IDisposable
     public string? LastError => _policy.LastError;
 
     /// <summary>Apply an all-core offset. See <see cref="ICurveOptimizer"/>: true means the SMU accepted the message,
-    /// not that the curve provably moved.</summary>
-    public bool Set(int counts) => _policy.Set(counts);
+    /// not that the curve provably moved. Serialised with the EC/RGB transports — see <see cref="HardwareSerial"/>.</summary>
+    public bool Set(int counts)
+    {
+        lock (HardwareSerial.Gate) return _policy.Set(counts);
+    }
 
     /// <summary>Apply one offset per voltage domain (two clusters + the iGPU on this part).</summary>
-    public bool SetDomains(IReadOnlyList<int> counts) => _policy.SetDomains(counts);
+    public bool SetDomains(IReadOnlyList<int> counts)
+    {
+        lock (HardwareSerial.Gate) return _policy.SetDomains(counts);
+    }
 
     /// <summary>NOTHING TO RELEASE, deliberately: the node is opened per operation and closed again, so the app holds
     /// no file descriptor on the SMU while idle. This type is disposable because the machine's port slots are

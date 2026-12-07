@@ -79,7 +79,7 @@ public partial class MainWindow : Window
         // The flyout is a tray panel: it must NOT take a taskbar entry. ShowInTaskbar/Topmost from the XAML do not
         // reach a live X11 window (measured — see WindowFlags), and without this the owner could minimise the flyout
         // from the taskbar and never get it back.
-        Opened += (_, _) => WindowFlags.Apply(this);
+        Opened += (_, _) => { WindowFlags.Apply(this); MakeSurfaceReadableOnWayland(); };
 
         Closing += (_, e) =>
         {
@@ -266,11 +266,14 @@ public partial class MainWindow : Window
         var viewport = HomeScroll.Viewport.Height;   // how much of that body the frame currently shows
         var frame = Bounds.Height;                   // window height this pass
         if (extent <= 0 || viewport <= 0 || frame <= 0) return;   // no real measurement yet
-        var candidate = frame - viewport + extent;   // Home's natural height = content + the chrome around it
+        // Home's natural height, capped to the working area so a tall page scrolls instead of running off
+        // the bottom of the display (measured: 1399 DIP of content against a 1185 DIP Wayland work area).
+        var candidate = Math.Min(frame - viewport + extent, MaxFrameHeightDip());
 
         if (_frameHeightLocked)
         {
-            // A LATE row made Home taller than what we pinned. Grow to fit it; never shrink (see the summary).
+            // A LATE row made Home taller than what we pinned. Grow to fit it - up to the cap - and never
+            // shrink (see the summary).
             if (candidate > Height + 0.5) { Height = candidate; if (IsOpen) Reanchor(); }
             return;
         }
@@ -287,6 +290,30 @@ public partial class MainWindow : Window
         Height = _heightCandidate;
         SizeToContent = SizeToContent.Width; // stop content-sizing HEIGHT: it can never change again
         if (IsOpen) Reanchor();              // the pinned size is what the corner should be measured against
+    }
+
+    /// <summary>The tallest the frame may be, in DIP, so it fits the screen's working area. On native
+    /// Wayland the screens are already logical (the render surface is scaled separately); on X11 the area
+    /// can arrive in device pixels, which PopupPlacement.SpaceOf decides between.</summary>
+    private double MaxFrameHeightDip()
+    {
+        if (!TryGetAnchorGeometry(out var workingArea, out var screenBounds, out var scaling))
+            return double.PositiveInfinity;
+        var areaHeightDip = scaling != RenderScaling
+            ? workingArea.Height
+            : PopupPlacement.SpaceOf(workingArea, screenBounds, scaling) == PopupPlacement.AreaSpace.LogicalPixels
+                ? workingArea.Height
+                : workingArea.Height / (scaling > 0 ? scaling : 1.0);
+        return Math.Max(320, areaHeightDip - 2 * 20);   // the same 20 DIP gap the anchoring uses
+    }
+
+    /// <summary>Native Wayland has no blur-behind the way this app's acrylic tint assumes, so the 80% surface
+    /// lets a bright page show through the text. Keep the theme colour and raise its alpha on that backend only.</summary>
+    private void MakeSurfaceReadableOnWayland()
+    {
+        if (!PlatformInfo.IsWayland(this)) return;
+        if (Root.Background is ISolidColorBrush brush)
+            Root.Background = new SolidColorBrush(Color.FromArgb(0xF2, brush.Color.R, brush.Color.G, brush.Color.B));
     }
 
     /// <summary>Put the frame's bottom-right corner where it belongs - on every open, on a height change, and
@@ -326,6 +353,9 @@ public partial class MainWindow : Window
     /// measurement it comes from, is in PopupPlacement.cs, which is the sibling of this method.)</summary>
     private void Reanchor()
     {
+        // A Wayland toplevel's position belongs to the compositor: there is no protocol request to move it,
+        // and the toolkit's Position setter is a no-op on that backend. Anchoring is an X11/Windows idea.
+        if (PlatformInfo.IsWayland(this)) return;
         if (!TryGetAnchorGeometry(out var workingArea, out var screenBounds, out var scale)) return;
         var w = (int)(Bounds.Width * scale);
         var h = (int)(Bounds.Height * scale);
