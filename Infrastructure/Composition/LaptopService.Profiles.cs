@@ -115,8 +115,18 @@ public sealed partial class LaptopService
         lock (_state)
         {
             if (_adapter == source) return;
+            var previousEffective = _onAc;
             _adapter = source;
             RecomputeOnAc();
+            // USB-C <-> battery does not change the AC/battery CLASS (both are battery-like), so RecomputeOnAc
+            // returns early — yet the firmware/EC can reset the platform profile to Balanced on that power
+            // transition. Re-assert the remembered slot on a typed-source change even when the class is the
+            // same; ApplyStoredMode itself is flash-free when the hardware already holds the mode.
+            if (previousEffective == _onAc && _onAc is not null)
+            {
+                try { ApplyStoredMode(); }
+                catch (PortWriteFailedException) { /* the next pass re-syncs */ }
+            }
         }
     }
 
