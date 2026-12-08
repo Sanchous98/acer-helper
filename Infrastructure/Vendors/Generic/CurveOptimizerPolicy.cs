@@ -15,8 +15,10 @@ namespace AcerHelper.Infrastructure.Vendors.Generic;
 /// shifts the whole voltage/frequency curve down: less voltage at every frequency point, so a fixed workload draws
 /// less power and runs cooler, and inside a power-limited envelope the part holds higher clocks.
 ///
-/// THREE rails over TWO mailboxes: the two core clusters are offset on MP1 (0x4B per slot, 0x4C all-core), the
-/// integrated Radeon on RSMU (0x1F to set, 0x20 to read back).
+/// THREE rails over TWO mailboxes WHERE THE TRANSPORT OFFERS THE GRAPHICS RAIL: the two core clusters are offset on
+/// MP1 (0x4B per slot, 0x4C all-core), the integrated Radeon on RSMU (0x1F to set, 0x20 to read back). The Linux
+/// transport excludes that third rail (see <c>includeGpuDomain</c> and RyzenCurveOptimizer.Linux.cs): its RSMU write
+/// path is unvalidated and the first attempt to drive it hung the machine.
 ///
 ///  - CORES: no read-back exists, and the mailbox is known to acknowledge while the platform's power mode
 ///    suppresses the effect. A successful write means the SMU accepted the message and nothing more. That the
@@ -363,9 +365,13 @@ internal sealed class CurveOptimizerPolicy : ICurveOptimizer
     /// response. Null where the transport has nothing more specific to say.</param>
     /// <param name="interlock">The cross-process interlock, or null where the kernel already serialises the
     /// register window (see <see cref="InterlockTake"/>).</param>
+    /// <param name="includeGpuDomain">Whether the integrated Radeon's RSMU rail is offered. The Windows transport
+    /// keeps it; the Linux transport turns it off because the RSMU write path was validated only over PawnIO and the
+    /// first attempt to drive it through the smn node hung the machine. A transport that excludes the rail also
+    /// excludes it from the per-domain count, so callers never send a third value.</param>
     internal CurveOptimizerPolicy(string name, int physicalCores,
         Func<uint, uint?> read, Func<uint, uint, bool> write,
-        Func<string?>? ioError = null, InterlockTake? interlock = null)
+        Func<string?>? ioError = null, InterlockTake? interlock = null, bool includeGpuDomain = true)
     {
         Name = name;
         _read = read;
@@ -386,29 +392,37 @@ internal sealed class CurveOptimizerPolicy : ICurveOptimizer
         var zen5c = physicalCores - Zen5Cores;
         if (zen5c is < 1 or > SlotsPerCcd) { Domains = []; _domainCcd = []; return; }
 
-        // The iGPU rides along as a third domain — the same kind of thing as a cluster, an AVFS curve offset on one
-        // rail of this package — so it belongs in the same list rather than in a port of its own; only the mailbox
-        // and the argument encoding differ.
+        // The iGPU rides along as a third domain where the transport offers it — the same kind of thing as a
+        // cluster, an AVFS curve offset on one rail of this package — so it belongs in the same list rather than in
+        // a port of its own; only the mailbox and the argument encoding differ.
         //
-        // Added unconditionally on a supported Strix Point rather than probed, because probing means opening the
-        // transport, and this constructor runs during composition on the UI thread. Every Strix Point ships the
-        // integrated Radeon, and if some SKU ever refuses the write fails loudly through LastError.
+        // IT IS CONDITIONAL RATHER THAN PROBED. Every Strix Point ships the integrated Radeon, but the RSMU write
+        // path is a property of the TRANSPORT: the Windows/PawnIO path was measured (0 -> -5 -> 0, read back each
+        // time), while the Linux smn path has never carried a real graphics offset and the first attempt to drive
+        // this rail through it hung the machine. The caller states which rail list its transport can honestly
+        // serve; there is nothing to probe at construction, which also runs on the UI thread.
         //
         // Deliberately NOT offered when cluster detection failed above: that path falls back to the single all-core
         // Set(), and a domain list containing only the iGPU would quietly turn the CPU slider into a GPU one.
-        Domains =
-        [
+        var domains = new List<VoltageDomain>
+        {
             // The performance flag is the rail's IDENTITY for the sweep: the Zen 5 core cluster is the
             // high-efficiency-class cluster, Zen 5c the low. See VoltageDomain.Cluster.
-            new VoltageDomain($"Zen 5", $"ccd:{Zen5Ccd}", MillivoltsPerCount: MvPerCount)
+            new($"Zen 5", $"ccd:{Zen5Ccd}", MillivoltsPerCount: MvPerCount)
             { Cluster = CpuClusterKind.Performance },
-            new VoltageDomain($"Zen 5c", $"ccd:{Zen5cCcd}", MillivoltsPerCount: MvPerCount)
+            new($"Zen 5c", $"ccd:{Zen5cCcd}", MillivoltsPerCount: MvPerCount)
             { Cluster = CpuClusterKind.Efficiency },
+        };
+        var ccds = new List<int> { Zen5Ccd, Zen5cCcd };
+        if (includeGpuDomain)
+        {
             // Its own scale, not the cores': 5 mV a count against their 2.5 (see GpuMvPerCount), and its own range,
             // because the floor is a property of the rail.
-            new VoltageDomain(GpuDomainLabel, GpuDomainKey, (GpuMinCounts, 0), GpuMvPerCount),
-        ];
-        _domainCcd = [Zen5Ccd, Zen5cCcd, GpuDomain];
+            domains.Add(new VoltageDomain(GpuDomainLabel, GpuDomainKey, (GpuMinCounts, 0), GpuMvPerCount));
+            ccds.Add(GpuDomain);
+        }
+        Domains = domains;
+        _domainCcd = [.. ccds];
     }
 
     /// <summary>Run <paramref name="work"/> under the port's transaction lock. Exposed to the OS wrappers because

@@ -42,9 +42,14 @@ namespace AcerHelper.Infrastructure.Vendors.Generic;
 /// (Infrastructure/HardwareAccess.cs). Four nodes are granted because the driver's writable surface is one thing;
 /// this port needs <c>smn</c> alone and gates on that alone.
 ///
-/// A REAL OFFSET HAS NEVER BEEN WRITTEN ON THIS MACHINE THROUGH THIS PATH. The transport and the sequence were
-/// validated by reading, and a margin-0 (stock) write is inert by construction — see docs/curve-optimizer-linux.md,
-/// which records the write path's own validation (the owner's, from the finished UI) as outstanding.
+/// A REAL CPU OFFSET HAS NEVER BEEN WRITTEN ON THIS MACHINE THROUGH THIS PATH. The transport and the sequence were
+/// validated by reading — see docs/curve-optimizer-linux.md, which records the write path's own validation as
+/// outstanding.
+///
+/// THE INTEGRATED GPU RAIL IS DELIBERATELY NOT EXPOSED HERE. The graphics curve lives on RSMU, and its Linux smn
+/// write path is unvalidated; the first attempt to drive that rail through it hung the machine even at margin 0.
+/// The policy is therefore built with <c>includeGpuDomain: false</c>, so <see cref="SetDomains"/> only ever
+/// addresses the two MP1 CPU clusters. The Windows/PawnIO transport keeps the rail because it was measured there.
 /// </summary>
 internal sealed class RyzenCurveOptimizer : ICurveOptimizer, IDisposable
 {
@@ -63,7 +68,9 @@ internal sealed class RyzenCurveOptimizer : ICurveOptimizer, IDisposable
     private RyzenCurveOptimizer(string smn, string name, int physicalCores)
     {
         _smn = smn;
-        _policy = new CurveOptimizerPolicy(name, physicalCores, SmnRead, SmnWrite, () => _ioError);
+        // The iGPU rail is excluded: its RSMU write path is the one that hung this machine (see the class remarks).
+        _policy = new CurveOptimizerPolicy(name, physicalCores, SmnRead, SmnWrite, () => _ioError,
+                                            includeGpuDomain: false);
     }
 
     /// <summary>Probe for a tunable CPU on this machine. Returns null — feature hidden — unless the CPU is one whose

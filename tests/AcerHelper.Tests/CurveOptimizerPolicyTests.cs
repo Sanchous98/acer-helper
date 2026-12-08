@@ -150,6 +150,14 @@ public class CurveOptimizerPolicyTests
                interlock is null ? null : interlock.Take)
         { TimeoutMs = timeoutMs };
 
+    /// <summary>The Linux transport's shape: the same CPU policy with the integrated Radeon's RSMU rail excluded
+    /// (see <c>RyzenCurveOptimizer.Linux.cs</c>). The constructor's default keeps the rail for Windows, where the
+    /// write path was measured.</summary>
+    private static CurveOptimizerPolicy PolicyNoGpu(FakeSmu smu, int cores = An1861Cores, int timeoutMs = 50)
+        => new("AMD Ryzen AI 9 365 w/ Radeon 880M", cores, smu.Read, smu.Write, () => smu.IoError,
+               includeGpuDomain: false)
+        { TimeoutMs = timeoutMs };
+
     private static string Read(uint address) => $"r {address:X8}";
 
     // ================= the byte layouts =================
@@ -477,6 +485,37 @@ public class CurveOptimizerPolicyTests
     [InlineData(24, 0)]
     public void TheDomainSplitComesFromTheCoreCountOrNotAtAll(int cores, int expectedDomains)
         => Assert.Equal(expectedDomains, Policy(new FakeSmu(), cores).Domains.Count);
+
+    /// <summary>THE LINUX TRANSPORT EXCLUDES THE iGPU RAIL. Its RSMU write path is unvalidated and the first attempt
+    /// to drive it through the smn node hung the machine even at margin 0; the Linux port therefore builds the policy
+    /// with <c>includeGpuDomain: false</c>. The CPU clusters stay, with their own keys, ranges and scales.</summary>
+    [Fact]
+    public void WithoutTheGpuRailOnlyTheTwoClustersAreOffered()
+    {
+        var policy = PolicyNoGpu(new FakeSmu());
+
+        Assert.Equal(["ccd:0", "ccd:1"], policy.Domains.Select(d => d.Key));
+        Assert.Equal(["Zen 5", "Zen 5c"], policy.Domains.Select(d => d.Label));
+        Assert.Equal([null, null], policy.Domains.Select(d => d.Range).ToArray());
+        Assert.Equal([0, 1], Enumerable.Range(0, policy.Domains.Count).Select(policy.CcdOf).ToArray());
+    }
+
+    /// <summary>...and the write path follows the shorter list: a two-value apply addresses only MP1, never RSMU,
+    /// and a third value is refused by the count guard rather than being silently ignored.</summary>
+    [Fact]
+    public void WithoutTheGpuRail_SetDomainsNeverTouchesRsmu()
+    {
+        var smu = new FakeSmu();
+        smu.Responses.Enqueue(RspOk);
+        var policy = PolicyNoGpu(smu);
+
+        Assert.True(policy.SetDomains([-10, -20]));
+        Assert.Empty(smu.WritesTo(RsmuMsg));
+        Assert.Equal([CurveOptimizerPolicy.MsgSetPerCoreCurveOptimizer], smu.WritesTo(Mp1Msg).Distinct());
+
+        Assert.False(policy.SetDomains([-10, -20, -5]));
+        Assert.Equal("expected 2 offsets, got 3", policy.LastError);
+    }
 
     /// <summary>A CPU with no domain list refuses the domain path with its own words, while the all-core path still
     /// works — they are different messages (0x4C against 0x4B) and neither depends on the other.</summary>
