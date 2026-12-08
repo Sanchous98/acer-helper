@@ -251,10 +251,11 @@ internal sealed class AppController
         // covered by PeriodicSchedule's try/catch, and an unobserved pool exception is still a fault.
         _ = Task.Run(() => { try { RefreshBattery(); } catch { /* the 1 s tick is the retry */ } });
 
-        // Heal a stale run-at-logon entry from an older build (wrong launch command) so an in-place upgrade
-        // migrates to the current definition. Best-effort, off the UI thread; only touches the entry if it
-        // points at this exe (see Autostart.EnsureCurrent). The task itself is the watchdog (it relaunches us if
-        // killed), so there's no separate watcher process to keep alive.
+        // Heal a stale run-at-logon entry from an older build (wrong launch command, or a Linux .desktop naming the
+        // temporary AppImage mount) so an in-place upgrade migrates to the current definition. Best-effort, off the
+        // UI thread; only touches the entry if it is enabled and names this executable (see Autostart.EnsureCurrent).
+        // The OS entry itself is the watchdog — Task Scheduler's repeating task on Windows, the user timer on
+        // Linux — so there is no separate watcher process to keep alive.
         _ = Task.Run(() => { try { d.Autostart?.EnsureCurrent(); } catch { /* best-effort */ } });
 
         // Scheduled, not fired once: Start() checks now, then every six hours, after each resume from sleep, and

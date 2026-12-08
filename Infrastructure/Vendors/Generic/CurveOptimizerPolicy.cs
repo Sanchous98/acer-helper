@@ -15,10 +15,10 @@ namespace AcerHelper.Infrastructure.Vendors.Generic;
 /// shifts the whole voltage/frequency curve down: less voltage at every frequency point, so a fixed workload draws
 /// less power and runs cooler, and inside a power-limited envelope the part holds higher clocks.
 ///
-/// THREE rails over TWO mailboxes WHERE THE TRANSPORT OFFERS THE GRAPHICS RAIL: the two core clusters are offset on
-/// MP1 (0x4B per slot, 0x4C all-core), the integrated Radeon on RSMU (0x1F to set, 0x20 to read back). The Linux
-/// transport excludes that third rail (see <c>includeGpuDomain</c> and RyzenCurveOptimizer.Linux.cs): its RSMU write
-/// path is unvalidated and the first attempt to drive it hung the machine.
+/// TWO rails over ONE mailbox IN PRODUCTION: the two core clusters are offset on MP1 (0x4B per slot, 0x4C
+/// all-core). The policy can also describe the integrated Radeon's RSMU rail (0x1F to set, 0x20 to read back), but
+/// BOTH transports disable it: the owner does not use an iGPU undervolt on either OS because any undervolt proved
+/// unstable, and on Linux its unvalidated RSMU write path hung the machine. See <c>includeGpuDomain</c>.
 ///
 ///  - CORES: no read-back exists, and the mailbox is known to acknowledge while the platform's power mode
 ///    suppresses the effect. A successful write means the SMU accepted the message and nothing more. That the
@@ -365,10 +365,12 @@ internal sealed class CurveOptimizerPolicy : ICurveOptimizer
     /// response. Null where the transport has nothing more specific to say.</param>
     /// <param name="interlock">The cross-process interlock, or null where the kernel already serialises the
     /// register window (see <see cref="InterlockTake"/>).</param>
-    /// <param name="includeGpuDomain">Whether the integrated Radeon's RSMU rail is offered. The Windows transport
-    /// keeps it; the Linux transport turns it off because the RSMU write path was validated only over PawnIO and the
-    /// first attempt to drive it through the smn node hung the machine. A transport that excludes the rail also
-    /// excludes it from the per-domain count, so callers never send a third value.</param>
+    /// <param name="includeGpuDomain">Whether the OPTIONAL integrated Radeon's RSMU rail is built. BOTH production
+    /// transports pass false: the owner does not use an iGPU undervolt on either OS because any undervolt proved
+    /// unstable, and on Linux the first attempt to drive the RSMU rail through the smn node hung the machine even
+    /// at margin 0. The default stays true only so the policy's own unit tests can keep exercising that optional
+    /// mailbox path; no constructor call in the app leaves it at the default. A transport that excludes the rail
+    /// also excludes it from the per-domain count, so callers never send a third value.</param>
     internal CurveOptimizerPolicy(string name, int physicalCores,
         Func<uint, uint?> read, Func<uint, uint, bool> write,
         Func<string?>? ioError = null, InterlockTake? interlock = null, bool includeGpuDomain = true)

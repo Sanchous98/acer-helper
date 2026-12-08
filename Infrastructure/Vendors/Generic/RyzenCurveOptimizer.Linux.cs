@@ -46,10 +46,11 @@ namespace AcerHelper.Infrastructure.Vendors.Generic;
 /// validated by reading — see docs/curve-optimizer-linux.md, which records the write path's own validation as
 /// outstanding.
 ///
-/// THE INTEGRATED GPU RAIL IS DELIBERATELY NOT EXPOSED HERE. The graphics curve lives on RSMU, and its Linux smn
-/// write path is unvalidated; the first attempt to drive that rail through it hung the machine even at margin 0.
-/// The policy is therefore built with <c>includeGpuDomain: false</c>, so <see cref="SetDomains"/> only ever
-/// addresses the two MP1 CPU clusters. The Windows/PawnIO transport keeps the rail because it was measured there.
+/// THE INTEGRATED GPU RAIL IS DELIBERATELY NOT EXPOSED. The graphics curve lives on RSMU, and its Linux smn write
+/// path is unvalidated; the first attempt to drive that rail through it hung the machine even at margin 0. The
+/// policy is therefore built with <c>includeGpuDomain: false</c>, so <see cref="SetDomains"/> only ever addresses
+/// the two MP1 CPU clusters. The Windows/PawnIO transport now also passes false: the owner does not use an iGPU
+/// undervolt on either OS because any undervolt proved unstable.
 /// </summary>
 internal sealed class RyzenCurveOptimizer : ICurveOptimizer, IDisposable
 {
@@ -68,7 +69,8 @@ internal sealed class RyzenCurveOptimizer : ICurveOptimizer, IDisposable
     private RyzenCurveOptimizer(string smn, string name, int physicalCores)
     {
         _smn = smn;
-        // The iGPU rail is excluded: its RSMU write path is the one that hung this machine (see the class remarks).
+        // The iGPU rail is excluded: its RSMU write path is the one that hung this machine, and the owner does not
+        // use an iGPU undervolt on either OS (see the class remarks).
         _policy = new CurveOptimizerPolicy(name, physicalCores, SmnRead, SmnWrite, () => _ioError,
                                             includeGpuDomain: false);
     }

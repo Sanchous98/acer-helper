@@ -68,7 +68,10 @@ internal sealed class RyzenCurveOptimizer : ICurveOptimizer, IDisposable
     private RyzenCurveOptimizer(byte[] module, string name, int physicalCores)
     {
         _module = module;
-        _policy = new CurveOptimizerPolicy(name, physicalCores, Read, Write, () => _ioError, TakeInterlock);
+        // The iGPU rail is deliberately not offered: the owner does not use an iGPU undervolt on either OS because
+        // any undervolt proved unstable. Only the two CPU clusters are exposed (see CurveOptimizerPolicy).
+        _policy = new CurveOptimizerPolicy(name, physicalCores, Read, Write, () => _ioError, TakeInterlock,
+                                           includeGpuDomain: false);
     }
 
     /// <summary>Probe for a tunable CPU. Returns null — feature hidden — unless this is a CPU whose MP1 mailbox
