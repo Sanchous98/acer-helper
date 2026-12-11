@@ -106,6 +106,33 @@ public class NotificationListTests
         Assert.Equal(2, list.Items.Count);                 // ...and reading is not dismissing
     }
 
+    /// <summary>A STANDING CONDITION IS RAISED READ. The device's capability note is true at every start, so it
+    /// belongs on the list but must not count as unread news: an unread entry would leave the badge on forever and
+    /// make the bell look like it has something new every launch. A real failure still raises unread (the default).
+    ///
+    /// MUTATION: ignore the <c>unread</c> argument in <c>Raise</c> (always construct the entry unread) — the first
+    /// count assert goes red; the re-raise assert pins that refreshing a standing note does not bring the badge
+    /// back either.</summary>
+    [Fact]
+    public void AStandingConditionIsOnTheListButDoesNotCountAsUnread()
+    {
+        var list = new NotificationCenter();
+
+        list.Raise(NotificationCenter.DeviceStatus, () => "standing", unread: false);
+
+        var entry = Assert.Single(list.Items);
+        Assert.True(entry.IsRead);
+        Assert.False(entry.Unread);
+        Assert.Equal(0, list.UnreadCount);
+        Assert.False(list.HasUnread);
+
+        list.Raise(NotificationCenter.DeviceStatus, () => "standing, refreshed", unread: false);
+
+        Assert.Single(list.Items);
+        Assert.Equal("standing, refreshed", entry.Text);
+        Assert.Equal(0, list.UnreadCount);
+    }
+
     /// <summary>A click on the entry is the owner's "прочитать": it marks the entry read AND runs the action the
     /// notification carries (the retry-install, the download-update). An entry with no action is still readable
     /// — the messages that only report something have nothing to run, and a click that did nothing at all would

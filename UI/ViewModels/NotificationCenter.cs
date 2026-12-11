@@ -105,14 +105,19 @@ public sealed class NotificationCenter : ObservableObject
     /// That is what makes a re-raise harmless: the update check runs again, the UI is rebuilt, and the user's
     /// list does not grow a second copy of a message they have already dealt with.
     ///
-    /// A raise of an id the user has IGNORED is dropped (see <see cref="Ignore"/>).</summary>
-    public void Raise(string id, Func<string> text, Action? action = null, Func<string>? details = null)
+    /// A raise of an id the user has IGNORED is dropped (see <see cref="Ignore"/>).
+    ///
+    /// <paramref name="unread"/> is false for a STANDING condition that is true at every start (the device's own
+    /// capability note): it belongs on the list, but treating it as unread news would leave the badge on forever
+    /// and reopen the list on every launch. A real failure still raises unread and opens the list.</summary>
+    public void Raise(string id, Func<string> text, Action? action = null, Func<string>? details = null,
+                      bool unread = true)
     {
         if (_ignored.Contains(id)) return;
 
         if (Find(id) is { } existing) { existing.Replace(text, action, details); return; }
 
-        var entry = new NotificationViewModel(this, id, text, action, details);
+        var entry = new NotificationViewModel(this, id, text, action, details, isRead: !unread);
         entry.PropertyChanged += OnEntryChanged;
         _items.Add(entry);
         OnPropertyChanged(nameof(IsEmpty));

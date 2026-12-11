@@ -28,13 +28,14 @@ public sealed partial class NotificationViewModel : ObservableObject
     // Details are shown only while the entry is expanded, and only an entry that HAS details can expand (Activate).
 
     internal NotificationViewModel(NotificationCenter owner, string id, Func<string> text, Action? action,
-                                   Func<string>? details = null)
+                                   Func<string>? details = null, bool isRead = false)
     {
         _owner = owner;
         Id = id;
         _text = text;
         _action = action;
         _details = details;
+        _isRead = isRead;
     }
 
     /// <summary>What this notification is about, as the source named it. Identifies the entry: a raise of the

@@ -1104,19 +1104,16 @@ internal sealed class AppController
 
         // The device's own diagnostic is a CONDITION of the machine, not a transient status: it goes behind the
         // bell (wrapped text, persistent) instead of into the footer, where a paragraph used to cover the UI.
-        // A NEW one opens the bell: moving it behind a badge alone is how a message gets lost.
+        //
+        // RAISED READ, and deliberately not opening the bell. On the Acer Linux backend this sentence is true at
+        // every start (it describes which driver interfaces are live), so treating it as unread news left the badge
+        // on permanently and reopened the list on launch — and, worse, a dismissed entry was re-raised by every
+        // refresh pass because "not on the list" is also true after the user's own ✕. A real failure still raises
+        // unread and opens the list (see NotifyError).
         if (t.Status is { } deviceStatus)
-        {
-            var alreadyShown = false;
-            foreach (var item in _notifications.Items)
-                if (item.Id == NotificationCenter.DeviceStatus) { alreadyShown = true; break; }
-            _notifications.Raise(NotificationCenter.DeviceStatus, () => deviceStatus);
-            if (!alreadyShown) _vm.IsNotificationsOpen = true;
-        }
+            _notifications.Raise(NotificationCenter.DeviceStatus, () => deviceStatus, unread: false);
         else
-        {
             _notifications.Retract(NotificationCenter.DeviceStatus);
-        }
 
         _vm.Refresh(t.Current, t.Selectable, t.TurboToggles, t.Base, t.Sensors, status: null);
         // The lighting section's own honesty line: is the RGB transport answering? It reads what the writer
