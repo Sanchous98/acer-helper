@@ -1,4 +1,5 @@
 using Avalonia;
+using AcerHelper.Infrastructure;
 using AcerHelper.UI;
 
 namespace AcerHelper.Bootstrap;

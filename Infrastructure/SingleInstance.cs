@@ -1,6 +1,6 @@
 using System.Threading;
 
-namespace AcerHelper.Bootstrap;
+namespace AcerHelper.Infrastructure;
 
 /// <summary>One live Acer Helper per user. The mechanism is OS-specific: a named mutex on Windows, an exclusive
 /// <c>flock</c> on the lock file on Linux. The Linux half exists because .NET named mutexes are not shared between

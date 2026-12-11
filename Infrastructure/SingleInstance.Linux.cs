@@ -1,7 +1,7 @@
 using System.Runtime.InteropServices;
 using System.Threading;
 
-namespace AcerHelper.Bootstrap;
+namespace AcerHelper.Infrastructure;
 
 internal static partial class SingleInstance
 {

@@ -26,7 +26,11 @@ public partial class GenericDevice : Device
         // OS's answer (null on a desktop / no battery), and the machine's charging controls — none of which the
         // generic OS surface can promise — are added by a vendor's InitVendor one property at a time.
         if (GenericBattery.TryCreate() is { } info) Battery.Telemetry = info.Read;
-        Autostart = new Autostart();                // cross-platform (.desktop on Linux, scheduled task on Windows)
+        // Autostart is Windows-only in this build. The Linux systemd unit introduced in 0.40.0 started outside the
+        // Wayland session, the app aborted with XOpenDisplay failed, and Restart=on-failure produced a crash loop.
+        // The Linux port stays hidden until a graphical-session wrapper is implemented; the Windows task is
+        // unchanged.
+        if (OperatingSystem.IsWindows()) Autostart = new Autostart();
         InitPlatform();
     }
 
