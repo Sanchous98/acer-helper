@@ -42,9 +42,10 @@ namespace AcerHelper.Infrastructure.Vendors.Generic;
 /// (Infrastructure/HardwareAccess.cs). Four nodes are granted because the driver's writable surface is one thing;
 /// this port needs <c>smn</c> alone and gates on that alone.
 ///
-/// A REAL CPU OFFSET HAS NEVER BEEN WRITTEN ON THIS MACHINE THROUGH THIS PATH. The transport and the sequence were
-/// validated by reading — see docs/curve-optimizer-linux.md, which records the write path's own validation as
-/// outstanding.
+/// THE CPU CLUSTERS HAVE BEEN WRITTEN THROUGH THIS PATH ON THIS MACHINE. The two MP1 rails (0x4B per slot) were
+/// applied at -20 and back to 0 across repeated starts with no SMU errors. The rail that hung the machine even at
+/// margin 0 was the integrated GPU's RSMU path, not these MP1 writes, and it stays excluded — see
+/// docs/curve-optimizer-linux.md.
 ///
 /// THE INTEGRATED GPU RAIL IS DELIBERATELY NOT EXPOSED. The graphics curve lives on RSMU, and its Linux smn write
 /// path is unvalidated; the first attempt to drive that rail through it hung the machine even at margin 0. The
@@ -75,19 +76,10 @@ internal sealed class RyzenCurveOptimizer : ICurveOptimizer, IDisposable
                                             includeGpuDomain: false);
     }
 
-    /// <summary>Whether the Linux Curve-Optimizer port is offered. DISABLED: the smn write path has not been
-    /// validated for a real offset, and the first attempts correlated with SMU hangs on the reference machine.
-    /// The port is therefore absent — no Tuning section and no automatic CO write — until that path is proven;
-    /// the Windows transport is unchanged. This is a <c>static readonly</c> rather than a const so the probe below
-    /// stays compiled (and type-checked) instead of becoming unreachable code.</summary>
-    private static readonly bool Enabled = false;
-
     /// <summary>Probe for a tunable CPU on this machine. Returns null — feature hidden — unless the CPU is one whose
-    /// mailbox layout is known AND the driver is present, agrees about the part, and leaves the smn node writable.
-    /// The Linux port is currently disabled outright; see <see cref="Enabled"/>.</summary>
+    /// mailbox layout is known AND the driver is present, agrees about the part, and leaves the smn node writable.</summary>
     public static RyzenCurveOptimizer? TryCreate()
     {
-        if (!Enabled) return null;
         try
         {
             if (!CurveOptimizerPolicy.IsKnownStrixPoint()) return null;
@@ -114,7 +106,7 @@ internal sealed class RyzenCurveOptimizer : ICurveOptimizer, IDisposable
         lock (HardwareSerial.Gate) return _policy.Set(counts);
     }
 
-    /// <summary>Apply one offset per voltage domain (two clusters + the iGPU on this part).</summary>
+    /// <summary>Apply one offset per voltage domain (the two CPU clusters; the iGPU rail is excluded by the policy).</summary>
     public bool SetDomains(IReadOnlyList<int> counts)
     {
         lock (HardwareSerial.Gate) return _policy.SetDomains(counts);

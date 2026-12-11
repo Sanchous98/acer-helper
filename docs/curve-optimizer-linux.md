@@ -1,11 +1,11 @@
 # The CPU undervolt on Linux — the Curve Optimizer over the `smn` node
 
 The Linux port of the AMD Curve Optimizer axis (the `ICurveOptimizer` port, `Domain/Ports.cs`). It is the same
-feature the Windows backend drives through PawnIO — three rails on one package, SMU-resident, volatile, re-applied
-per performance mode — and it presents exactly the same domains, so `UI/ViewModels/CoViewModel.cs`,
-`Infrastructure/Composition/LaptopService.Tuning.cs` and the settings graph needed **no change at all**: they are
-keyed off `device.CurveOptimizer`, and the drawer looks the same on both OSes because the port declares the same
-three rails. The mechanism, the measurements and the dead ends are in
+feature the Windows backend drives through PawnIO — two CPU rails on one package, SMU-resident, volatile,
+re-applied per performance mode — and it presents the same CPU domains on both OSes, so
+`UI/ViewModels/CoViewModel.cs`, `Infrastructure/Composition/LaptopService.Tuning.cs` and the settings graph needed
+**no change at all**: they are keyed off `device.CurveOptimizer`. The optional iGPU rail is excluded by both
+production transports (see below). The mechanism, the measurements and the dead ends are in
 [curve-optimizer-strix-point.md](curve-optimizer-strix-point.md); this file is the Linux-specific half — the
 transport, the gate, the privilege path, and what has and has not been validated on this machine.
 
@@ -14,6 +14,10 @@ transport, the gate, the privilege path, and what has and has not been validated
 | Zen 5 (CCD 0) | `ccd:0` | MP1 | `0x4B` per slot | 8 messages | — none |
 | Zen 5c (CCD 1) | `ccd:1` | MP1 | `0x4B` per slot | 8 messages | — none |
 | iGPU (Radeon 880M) | `gfx` | RSMU | `0x1F` / `0x20` | 1 message | confirmed by `0x20` |
+
+The iGPU row is kept for the policy's offline tests and for the Windows history; **both production transports pass
+`includeGpuDomain: false`**, so the app never writes the RSMU rail. Its write path is what hung the reference
+machine even at margin 0, while the two CPU rails are the ones validated below.
 
 ## Where the code is
 
@@ -199,13 +203,20 @@ lengths and its `0x01`/`0xF6` verdict; and the inertness of margin-0 traffic (a 
 construction and by measurement). The port's own sequence, encodings, refusals, gate, per-rail clamps and read-back
 asymmetry are pinned by `CurveOptimizerPolicyTests` — 59 tests, all offline.
 
-**Not validated: no real offset has ever been written through this port on this machine.** The work that produced
-it read the mailbox and never wrote one, by instruction — the owner deferred any real voltage change. So the write
-path is *unexercised against hardware*: what is proved is that the messages go where they should, in the order the
-SMU requires, and that every refusal is reported rather than swallowed. The first real offset is the owner's to
-apply from the finished UI, and the standing warning applies: an undervolt is opt-in, the app defaults to stock,
-and a too-aggressive offset on Zen 5 fails **hours later at idle** rather than under load — as machine-check errors
-or silent corruption, not as an obvious crash.
+**Validated on hardware: the two CPU clusters.** The MP1 path has carried real offsets on this machine — the two
+clusters were applied at `-20` and back to `0` across repeated starts, with no SMU errors in the kernel log. What
+the port promises is still only that the mailbox accepted the message, not that the curve provably moved (there is
+no CPU read-back), but the write path itself is no longer unexercised.
+
+**The iGPU rail is a different story, and it is why 0.40.1 briefly disabled the whole port.** Driving the RSMU
+rail through the same `smn` window hung the reference machine even at margin `0`: the kernel logged
+`SMU: No response msg_reg: 1a resp_reg: 0`, `Failed to disable gfxoff!`, MES timeouts and a failed
+`gfx_0.0.0` ring reset, followed by a reboot. The app's `HardwareSerial` gate serialises its own SMU/EC/RGB writers
+but cannot exclude the kernel's `amdgpu` SMU driver, which uses the same mailbox registers. The fix is not a retry
+or a longer timeout: the RSMU rail stays unwritten, and only the MP1 CPU rails are exposed. The CPU-only build has
+been through repeated boots with the same `-20` offsets and stayed clean. The standing warning still applies: an
+undervolt is opt-in, the app defaults to stock, and a too-aggressive offset on Zen 5 fails **hours later at idle**
+rather than under load — as machine-check errors or silent corruption, not as an obvious crash.
 
 **Not validated either, and it is the whole point of the privilege-path change: the grant surviving a reboot.**
 The failure it was written for is measured (the nodes came back `root root` at the boot of 2026-09-21 with every
