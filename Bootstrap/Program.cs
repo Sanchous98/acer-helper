@@ -1,6 +1,8 @@
 using Avalonia;
 using AcerHelper.Infrastructure;
 using AcerHelper.UI;
+using AcerHelper.Application;
+using AcerHelper.Infrastructure.Vendors.Generic;
 
 namespace AcerHelper.Bootstrap;
 
@@ -15,6 +17,8 @@ internal static class Program
         using var single = SingleInstance.Acquire();
         if (single == null) return;
 
+        // Check after taking the mutex: a waiting watchdog can race tray Exit.
+        if (!SessionExit.ShouldStart(args.Contains(AppArgs.Startup))) return;
         BuildAvaloniaApp().StartWithClassicDesktopLifetime(args);
     }
 

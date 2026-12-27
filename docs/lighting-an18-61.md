@@ -1,5 +1,9 @@
 # Acer Nitro 18 (AN18-61) — RGB lighting behaviour & control (reverse-engineered)
 
+For the independent Acer EC route, see [COL04 lighting protocol](col04-lighting.md).
+It covers the receiver firmware, zone order, timing, reply matching and the
+five tested flash indices. The earlier `A4` captures below concern the ENE HID route.
+
 Reverse-engineered from NitroSense 5.1.392 (OpenRGB fork + `AcerECKeyboardController.dll` /
 `AcerECLightbarController.dll` disassembly), API Monitor / Frida captures of the live stack, and
 direct on-device HID/WMI/SMBIOS/ACPI probing. Goal: drive per-profile lighting from **AcerHelper**
@@ -91,19 +95,19 @@ of byte[5] (`0x01` vs `0x02`), and even after pre-seeding the zone colour with a
 to Breathing. So in `RgbEffects` only Static is `hasColor:true`; Breathing/Neon/Wave/… are `hasColor:false` (the
 UI shows no colour picker for them).
 
-## Where the palette lives (BIOS ruled out)
+## Where the palette lives
 
 The whitelist is enforced **inside the ENE controller firmware** (the reject/accept happens when the
 controller receives the `A4` report — no BIOS/OS code runs at that instant, and the controller cannot
-read BIOS tables). The palette RGB values are **absent from every software-readable BIOS source**:
+read BIOS tables). The initial palette search did not find it in these sources:
 - SMBIOS incl. OEM **type 172** (the table the lightbar driver actually reads — contains only
   capability bytes: `0E=05` lightbar zones, `05=0F` keyboard zones, type/flags — no colours).
 - ACPI **DSDT** (40 KB) and all readable ACPI tables (FACP/APIC/UEFI/SDEV/PCCT/… + one SSDT).
 - Not in the controller/service binaries or the NitroSense Electron `app.asar` (0 hits).
 
-⇒ Palette is in **device firmware** (ENE controller, possibly seeded by the EC), not the BIOS.
-(Unverified only: 34 of 35 SSDTs — GetSystemFirmwareTable can't index duplicate signatures — and UEFI
-NVRAM vars; both irrelevant since enforcement is device-side.)
+The signed BIOS 1.53 update image also bundles two ENE firmware images. Both
+contain the BGR input palette at relative offset `3979` and a separate display
+table at `398B`. See [the receiver analysis](col04-lighting.md#profile-flash).
 
 ## NitroSense specifics (this model)
 
@@ -535,6 +539,478 @@ The rule now:
   per `ProbeBackoffMs = 5 s` — the recovery path that makes an app restart unnecessary (the Linux half already
   re-opened its hidraw node per write).
 - **The section says so.** `LightingViewModel.ControllerUnavailable` (refreshed each pass by
-  `MainViewModel.SyncLightingController`, no hardware read) shows one line: the settings are kept and will be
-  applied once the controller answers. It clears itself when a write lands.
+  `MainViewModel.SyncLightingController`, no hardware read) warns that RGB is unavailable until a HID write lands.
+
+On Windows AN18-61 with a USB-C monitor attached and ENEK5130 in Code 10, `SetGamingKBBacklight`
+still accepted a brightness change (100 → 70 → 100 confirmed via `GetGamingKBBacklight`).
+After a failed keyboard paint, the writer copies the 15-byte EC state into a 16-byte command,
+changes brightness at offset 2 and sets the apply flag at offset 9. It skips unchanged levels,
+profile flashes and lightbar writes. This covers brightness only; a HID call that never returns
+also prevents the worker from reaching the fallback.
+
+**Recovery on AN18-61 (Windows, 2026-12-27).** With the Samsung C34H89x on the affected
+USB-C port, `HidD_SetFeature` returned Win32 121, then 22; the HID collection disappeared
+and the I²C device failed to start (Code 10). Enabling UCSI and switching to the internal
+display did not resolve this. With the cable removed from that port, restarting just the
+failed ENEK5130 node restored HID writes twice. From an elevated PowerShell in the repo:
+`powershell.exe -NoProfile -ExecutionPolicy RemoteSigned -File .\tools\restore-ene.ps1`.
+Reapply the desired colour in AcerHelper afterwards. Reconnecting to the affected port
+can trigger the same failure. The second port works according to the owner.
+
+### ACPI evidence for the port-specific failure (AN18-61, BIOS 1.53, EC 1.08)
+
+Windows exposed the DSDT and 35 SSDTs under `HKLM\HARDWARE\ACPI`. Enumerate every
+binary value under `DSDT` and `SSD*`, including both revisions under `SSDT`. The SSDT
+count matched `EnumSystemFirmwareTables`; all 36 lengths and checksums passed.
+ACPICA iASL 20230628 disassembled them individually. Loading all tables with `-da`
+ran into duplicate names, so the DSDT and relevant SSDTs were also checked using
+`-e` with the other tables as external definitions. No ACPI method was executed.
+
+- DSDT `\_SB.I2CB.HDL0` is ENEK5130, 7-bit address `0x50`, 400 kHz, HID
+  descriptor register 1, active-low interrupt on GPIO `0x55`. It is the only
+  declared I²C client on `I2CB` and the only PnP child of `ACPI\AMDI0010\1`.
+  Its `_STA` always returns `0x0F`; `_PS0` and `_PS3` are empty. Its `_DSM`
+  reports the HID descriptor location. There is no ENE-specific `_RST` here.
+- `I2CB.RSET` calls `SRAD(I2A1, 0xC8)` for the AMD host controller. The controller
+  also has conditional D0/D3 transitions via `DSAD`. Neither establishes a way
+  to power-cycle ENE. Do not invoke these behind the Windows driver's back.
+- The Samsung USB hub appeared at `\_SB.PCI0.GPPC.XHC4.RHUB.PRT1` during failure.
+  Windows has also seen it on `XHC3.RHUB.PRT1`. Their `_UPC` methods pass different
+  capabilities to `M602` (zero on XHC4; `0x3D` with a conditional bit clear on
+  XHC3). This identifies the USB path only, not the routing of DisplayPort AUX.
+- SSDX `UBTC._DEP` names `PCI0.LPC0.EC0`. EC query `_QC5` calls `UBTC.QUCM`
+  and notifies UCSI. SSD5 maps the Acer gaming WMI GUID to `WMBH`; methods
+  `0x06/07` and `0x14/15` forward to `WSMI`. A successful response does not
+  verify that a physical RGB write reached ENE.
+- SSDH contains generic I²C routines (`M4E0` and helpers) with a controller
+  entry matching I2CB. No USB-C call to that bus was established. ACPI cannot
+  establish the board wiring or what the EC and SMI firmware do internally.
+  The timeouts establish a transport failure; saturation, shared pins and an
+  address collision with a display remain unproven.
+
+**Same-port comparison, Windows ETW (`Microsoft-Windows-SPB-HIDI2C`).** With
+the Samsung C34H89x on XHC4/PRT1, restarting the failed ENE node produced event
+1003 (`0xC00000B5`, I/O timeout) after about 10 seconds. After replacing the
+monitor with a OnePlus 13 enumerated on that same port, the old Code 10 persisted
+until restart. The restart then took 73 ms, event 1000 reported success, and
+the HID collection returned. A subsequent `SetFeature` of the saved green
+keyboard colour failed with the phone still connected. The HID child was
+absent on the next check even though the parent briefly reported OK.
+
+**Clean repeat without the monitor.** With XHC4 free, restarting ENE restored
+two successful green writes (first: 6 ms). After the OnePlus 13 enumerated
+on XHC4/PRT1 at 20:45:15, the same write at 20:45:19.823 failed after 1034 ms.
+Both PnP nodes still showed OK immediately afterwards. This reproduces the
+write failure without a display. The short trace did not capture event 1003
+for this write; its duration alone does not establish the underlying bus error.
+
+**Empty USB-C to USB-A adapter on the affected port.** Windows listed only the
+XHC4 root hub. After ENE re-enumerated successfully, the green write failed in
+1026 ms. With the adapter removed, the same write succeeded in 7 ms without a
+manual restart. Reinserting the empty adapter reproduced the failure (1029 ms)
+while both ENE nodes still reported OK. Neither a display nor an enumerated USB
+peripheral is required. Type-C attachment, role selection and VBUS switching
+remain possible factors; this experiment did not measure them individually.
+
+**EC comparison on battery, UCSI disabled.** `tools/echid-snapshot.ps1` captured
+23 replies per pass: two passes before insertion, three with the empty adapter
+and two after removal. Four full snapshots spanning all three conditions matched
+byte for byte. In each remaining pass one unrelated query returned the reply to
+`0x0000/0x03` (GetACStatus); these mismatches also occurred with the port empty.
+The WMI keyboard state and Windows-reported power states of ENE and I2CB stayed
+unchanged. Green HID writes succeeded before and after (8 and 10 ms); no colour
+write was attempted during this comparison with the adapter attached. These
+samples cannot exclude transient events or changes internal to the EC or PD chip.
+
+**I2CB idle policy test.** After a reboot with `IdleInWorkingState=0` on
+`ACPI\AMDI0010\1` only, `DEVPKEY_Device_PowerData` still showed D3 at idle
+and D0 during activity. With the empty adapter attached, one green write
+succeeded in 15 ms, then blue and green failed in 1062 and 1025 ms. The
+second failure started with D0 reported. After removal green succeeded in
+8 ms. The registry value was restored to 1. This setting did not prevent
+the fault; the experiment did not force continuous D0.
+
+**Pin assignment check (Strix Point).** The `I2C1` entries in SSDH `M4EC`
+match I2CB's MMIO base. `M4E6` selects offsets `0x93` and `0x94`, and `M4E0`
+names the saved mux values `ISCL` and `ISDA` respectively. These are GPIO 147
+(clock) and 148 (data), consistent with the [Strix pin definitions in coreboot](https://github.com/coreboot/coreboot/blob/ee3634cd80635645ec8364ff0d95b155bc32f9da/src/soc/amd/strix/include/soc/gpio.h)
+and the [Linux AMD pin groups](https://github.com/torvalds/linux/blob/master/drivers/pinctrl/pinctrl-amd.h).
+GPIO 85 is the separate ENE interrupt. The Strix definitions list I²C/I3C/GPIO
+for 147–148 and FANOUT0/GPIO for 85. USB overcurrent inputs use 16/17/18/24;
+these do not identify the board's VBUS enable or CC wiring.
+
+`M4E0` temporarily changes the mux and restores it on the normal exit path.
+Its byte access helpers are reached through the generic `M009`/`M010` GPIO
+dispatchers. No call selecting I2C1 was found in the XHC4 or UBTC paths.
+`UBTC._DSM` and `QUCM` pass commands to `EC0.ECMD`; the EC's internal actions
+are outside AML. Neither an ACPI pin collision nor simultaneous use of the
+bus by a second master was demonstrated. Static analysis cannot observe live
+pin levels, runtime table arguments or board-level wiring.
+
+### USB-C charger control on the affected port (2026-12-27)
+
+The owner connected a charger directly to the same physical port used for the
+empty adapter (XHC4). The port identity comes from the owner: a standalone
+charger did not enumerate a USB child. UCSI stayed disabled and the I2CB
+`IdleInWorkingState` registry value was back at 1 after reboot.
+
+| Condition | EC GetACStatus | Keyboard HID result |
+|---|---|---|
+| Battery, port free before charging | `0x00` | Green 8 ms |
+| USB-C charger, battery charging | `0x04` | Red 7 ms, blue 2 ms, green 2 ms, green again after 6 s idle 2 ms |
+| Empty adapter, earlier battery test | `0x00` | Failed in 1026 and 1029 ms |
+
+The owner confirmed all three colours and the final green. Windows reported
+I2CB in D3 immediately before each charger write. Both ENE nodes remained OK;
+the SPB-HIDI2C trace contained no enumeration failure events (1001–1003).
+BatteryStatus reported 36.0 W shortly after attachment and 66.5 W during the
+colour test. These are battery charge rates, not the negotiated PD contract.
+
+Across three 23-query EC snapshots, the only repeatable change was feature
+`0x0000`, command `0x03`, byte 7. Two unrelated queries returned a duplicate
+GetACStatus reply in different passes. The WMI keyboard state was unchanged.
+The charger test establishes that attachment alone is insufficient to reproduce
+the failure. A role-dependent cause remains plausible; the tests did not isolate
+power direction, data role, CC signalling or VBUS switching from one another.
+
+**Barrel supply with the empty adapter on XHC4.** The EC reported `0x01`
+and Windows reported active battery charging. With the adapter already in
+place the HID collection disappeared. After removal, restarting the failed
+ENE restored a green write (3 ms). On reinsertion, green writes succeeded
+in 4 and 1 ms six seconds apart, but a later blue write failed after 1028 ms
+and the following green write failed immediately. With the adapter removed,
+green succeeded again in 4 ms. The fault occurs on external power as well
+as battery; one successful write is insufficient to establish recovery.
+
+**USB-C charging on XHC3 while testing XHC4.** The owner kept the charger
+on XHC3 throughout. The same green write took 7 ms with XHC4 free, failed
+in 1026 and 1024 ms with the empty adapter in XHC4 (7 s idle between attempts),
+then succeeded in 5 ms after removal without a manual restart. Both ENE nodes
+still reported OK immediately after the failures. All EC samples reported
+USB-C power (`0x04`); Windows reported charging throughout, about 65 W both
+during the failures and after recovery. The global power-source byte cannot
+distinguish these states or predict whether an ENE write will succeed.
+
+### Static EC inspection (AN18-61, BIOS 1.53)
+
+Source: signed `C:\Windows\Firmware\BIOS_V1.53.fd`, SHA-256
+`F700511930F89F821BFF2C2EF3AD6ACDDC0E27E2B1105BB36939527313DC1E81`.
+This is the Windows firmware update image. The analysis did not read back
+the live EC flash, execute the updater, or send raw commands to the hardware.
+
+- The [Acer Lifecycle Extension Guide](https://global-download.acer.com/GDFiles/Document/Lifecycle%20Ext.%20Guide/Lifecycle%20Ext.%20Guide_Acer_1.0_A_A.pdf?acerid=638880808291490955&Step1=&Step2=&Step3=NITRO%20AN18-61&OS=ALL&LC=en&BC=ACER&SC=PA_6)
+  shows both USB-C power inputs (fig. 1-1), the keyboard backlight FPC
+  (fig. 1-39, G), and a board marked `DA0ZPJMB…`, Rev B (fig. 1-42).
+  The photo is a reference board. SMBIOS here says `SXP / GLC_SKF`;
+  the installed PCB revision was not verified. No matching electrical
+  schematic or boardview was located.
+- At file offset `0x267A90` the image contains 8051-style reset and interrupt
+  vectors. Relative offsets `0x1000` and `0x70F1` contain `ITE EC-V14.0` /
+  `QUANTA` and `ZPJ/ZPM $1.08 $2025/11/27$01$`. The first marker does not
+  identify a specific ITE part. The following code addresses refer to the
+  common 32 KiB plus a bank mapped from relative `0x10000` to code `0x8000`.
+  The bank interpretation is inferred from dispatch stubs and call targets.
+- SSDX `UBTC._DSM` / `QUCM` use `ECMD(0xF0)` / `ECMD(0xF1)`; EC query
+  `_QC5` notifies UCSI. The matching command dispatcher at `A224` selects
+  `9A00` via `A329` for the F group. F0 sets an internal request flag, F1
+  clears a pending bit. The routine at `A855` passes `C5` to the event helper
+  and sets that same bit. `AB78` consumes the request flag and dispatches
+  commands 1–19 using the table at `716B`. Entry `0x12` (UCSI
+  [GET_CONNECTOR_STATUS](https://github.com/torvalds/linux/blob/master/drivers/usb/typec/ucsi/ucsi.h))
+  leads via `6C62` to `AB5C`, which checks the connector index against two.
+- Immediately following that table at `7193` are records `04 CC 18` and
+  `04 CE 18`. The indexed loads at `D50A`/`D547` and the transfer routine
+  at `53C9` indicate EC channel 4 and two address bytes. The read path sets
+  bit zero, consistent with 7-bit addresses `0x66` and `0x67`. This is evidence
+  for two logical endpoints, not proof of two separate chips, their part
+  numbers, or which endpoint corresponds to XHC4. Two additional code blocks
+  at file offsets `0x27FA90` and `0x28FA90` contain Quanta version strings
+  `v.45.25.04.00.1F` and `v.45.25.05.00.1F`.
+  Later analysis identified both blocks as lighting-controller firmware by
+  their `0CF2:5130` HID descriptors and effect tables. The `CC`/`CE` references
+  beyond the first 24 KiB of the first block are in banked EC code. Those references
+  cannot identify the USB-PD controller.
+
+EC channel 4, the AMD USB controller XHC4 and AMD I2C1 are independent naming
+schemes. No shared physical net, address collision with ENE (`0x50`), or
+firmware instruction resetting ENE on attachment was established. The observed
+timeouts with a passive adapter still warrant comparing SCL/SDA and ENE supply
+at the board during attachment, or comparing another AN18-61 with the same
+BIOS and adapter. The image alone cannot distinguish an electrical fault on
+one board from a model-wide firmware issue.
+
+### EC lighting and USB-C paths compared (same 1.08 image)
+
+The addresses below use the bank mapping above. These are static observations
+from the update file, not a trace of instructions executed during attachment.
+
+| Candidate path | Channel selector | Address byte | EC address register | Pin controls | Data port and mask |
+|---|---:|---:|---:|---|---|
+| Lighting | 3 | `CE` | `1C38` | `1649`, `164A` | `1608`, `06` |
+| USB-C record 0 | 4 | `CC` | `1CA3` | `1630`, `1637` | `1605`, `81` |
+| USB-C record 1 | 4 | `CE` | `1CA3` | `1630`, `1637` | `1605`, `81` |
+
+- **Lighting evidence.** `DDB4` and `E391` initialise four RGB triples
+  `90 32 00` at `0F63`–`0F6E`, matching the four `GetGamingRgbKb` replies
+  (`00329000`) on this machine. The initial level table at `63EF` starts
+  with 0, 25, 50, 75, 100. `E025` builds a packet from colour and level
+  fields, including `0F41` at `E083`. `E38A` loads R3 with `CE`; `E182` and
+  `E199` select channel 3 for `4D91` and `4F61`. This identifies a likely
+  lighting path, not proof that it is active in Windows or that the endpoint
+  is ENEK5130. The AMD HID interface uses a different 7-bit address (`50`).
+- **Transfer selection.** The helpers load the destination register from
+  `566B + 24 * channel` (see `57A1`). The corresponding pin descriptors
+  start at `56E1 + 15 * channel`. `DC83`/`DC94` in the first bank change
+  `1649`/`164A`; `DCA6`/`DCB7` change `1630`/`1637`. The pin pairs correspond
+  to H1/H2 and E0/E7 respectively under the [ITE family register layout](https://github.com/coreboot/chrome-ec/blob/main/chip/it83xx/registers.h).
+  The same address byte on two channels is valid. No common reset pin or
+  cross-channel short follows from the table.
+- **USB-C event processing.** `AFF7` tests bit 5 of `1608`, then on low calls
+  `B235` with index 0. This uses `18` from the third byte of the `7193` record,
+  consistent with [SMBus Alert Response Address `0x0C`](https://github.com/torvalds/linux/blob/master/drivers/i2c/i2c-core-smbus.c).
+  On success the code compares the reply at `9330` to `CC`, setting bit 0
+  of `0B5E` on equality and bit 1 otherwise. It does not explicitly check that
+  the other value is `CE`. `D194` checks the same input and pending mask.
+  H5 shares a register with H1/H2 but its mask `20` does not overlap `06`.
+  The two seven-byte records at `715D` and `7164` have different indices
+  and identical handler pointers. No port-specific change to the lighting
+  pin controls was established.
+- **Static port mapping is ambiguous.** `UBTC.CR01/CR02._PLD` report group positions
+  1/2. The stored Samsung USB hub locations on XHC3 and XHC4 have tokens 3/4
+  but **both** have position 1 (confirmed via `DEVPKEY_Device_PhysicalDeviceLocation`).
+  Matching by position or controller number cannot establish that XHC4 uses `CE`.
+- **Independent historical evidence.** On 2026-12-27 the Windows
+  `Microsoft-Windows-USB-UCMUCSICX/Operational` log contained 12 event 1
+  failures from July–October. Eleven had `fid_UcsiCommand=18` (decimal,
+  `GET_CONNECTOR_STATUS`): nine `0x102` timeouts and two `0xC0000001` failures.
+  The records lack connector numbers and a contemporaneous ENE trace.
+  Failures also reproduced with the Windows UCSI node disabled, so a Windows
+  status query is not required to trigger the lighting failure.
+
+### Windows connector mapping by charger swap (2026-12-27)
+
+With UCSI temporarily enabled, Windows ETW (`Microsoft.Windows.UCM.ClassExtension`
+and `Microsoft.Windows.UCM.PolicyManager`, decoded with `tracerpt`) reported:
+
+| Charger move | Type-C detach | Type-C attach | Reported PD limits |
+|---|---|---|---|
+| XHC3 to XHC4 | ConnectorId 1 | ConnectorId 2 | PortId 2: 20 V, 5 A |
+| XHC4 to XHC3 | ConnectorId 2 | ConnectorId 1 | PortId 1: 20 V, 5 A |
+
+These are reported limits, not measured power draw. The affected XHC4 is
+connector 2. The EC subtracts one from the connector number (`AF13`), and
+the two records at `715D` and `7164` select indices 0 and 1. This suggests
+XHC4 maps to EC channel 4 address byte `CE`, XHC3 to `CC`. ETW does not
+directly show bus addresses. Sharing `CE` with the candidate channel 3
+lighting device does not establish an electrical connection or collision.
+
+During the first trace, `GET_CONNECTOR_STATUS` timed out (`0x102`) and UCM
+unloaded and reloaded before the recorded detach/attach pair. With the charger
+on XHC4 a green keyboard write still succeeded in 12 ms. On return to XHC3,
+repeated `CadUpdate` changes between 0 and 20 V and a detach/re-attach coincided
+with the owner reporting loss of charging. After restoring UCSI to disabled,
+the EC still reported `0x04` while Windows reported `PowerOnline=False` and
+battery discharge. Replugging the charger on XHC3 restored `PowerOnline=True`
+and `Charging=True` across five samples (38.97 W). The EC source byte alone
+is insufficient to determine whether external power is being delivered.
+
+### Does the shared address byte select the wrong EC channel?
+
+**No crossover was found in the ordinary transfer setup.** This check used the
+same signed 1.53 image and inferred bank mapping as above, on Windows. A
+temporary offline 8051 interpreter followed selected instruction sequences up
+to the first store to the bus address register. It assumed successful controller
+preflight (`5254`), supplied valid indices and initial scratch values, and did
+not emulate the bus, scheduling, or interrupts. Counts below refer to call sites
+and paths, not observed transactions on the laptop.
+
+| Path in bank 1 | Inputs checked | Selector | Address register |
+|---|---|---:|---:|
+| 34 calls to `53C9` in `B1F5`–`BA1F` | Both indices, `0CFC` clear and set | 4 | `1CA3` |
+| 28 lighting call paths in `DDFE`–`E37D`, including shared tails | Starting at the address setup helpers `E389/E38A` | 3 | `1C38` |
+
+The per-connector transfers used `CC`/`CE` (or `CD`/`CF` for reads); the alert
+read used `19` for either index. The lighting transfers used `CE`. The common
+lookup at `57A1` indexes the register table with the channel, not the target
+address. No selector in these tested paths depended on the other path's address.
+
+**Separate dispatcher.** In bank 2, `EAEE` checks a pending request at `0C00`.
+For either `CC` or `CE`, the branch at `EB13` stores selector 4 at `0CFE` if
+`0CFC` is clear, and 3 if set. The handlers at `EC27` and `EC47` set and clear
+the flag. Offline replay gave 4 → 3 → 4 for both addresses. In bank 1, `E070`
+exits at `E1C4` when the flag is set, skipping the lighting packet. In bank 3,
+`A312` also suppresses pending lighting work in this state. No ordinary USB-C
+attach path setting this flag was identified. Skipping an EC lighting packet
+alone does not explain a timeout reading the HID descriptor through AMD I2C1.
+
+**Reentrancy.** The routines share temporary storage: `0784` holds an address
+in `4D91` and a channel in `53C9`; preflight uses `0791`/`0792`. A separate
+static traversal of direct calls and branches from the interrupt vectors and
+extended vector table found no direct re-entry into those transfer routines.
+This does not exclude indirect calls, indexed memory accesses or a timing
+fault. The live flag and electrical bus signals were not measured. No firmware,
+device settings or EC registers were modified during this check.
+
+### Can Windows observe `0CFC` during attachment?
+
+The evidence points to an internal **service-transfer mode** for EC channel
+3. The exact OEM name and purpose are unknown. The principal evidence in
+the same 1.08 image is the paired command structure and the work it inhibits:
+
+- The table at `728A` has two parallel groups. In bank 2, `EBFB/EC07/EC1B`
+  set, test for a transfer, and clear `0CFD`. `EC27/EC33/EC47` do the same
+  for `0CFC`. `EC33` returns early if the flag is clear; otherwise it prepares
+  a transaction and calls `53C9`. This is **not a read-only status query**.
+- The first bank's periodic routine `D9F1` skips the call to `C394` for
+  index 3 when `0CFC` equals 1, and for index 4 when `0CFD` equals 1. The
+  ordinary lighting checks above are consistent with reserving a channel
+  for another operation. A USB-C attach setting `0CFC` was not demonstrated.
+- Windows HID descriptors for `1025:174B` show collection `COL04`, usage
+  `FF00:0002`, report ID `0B`, input/output 42 bytes each including ID and
+  feature 3 bytes. This matches the descriptor at EC-relative `21513`.
+  A single read-only `GetFeature` returned `0B 70 41`, exactly the constant
+  assembled at bank 3 `BB6F`. It carries no live flag value.
+- Bank 3 `BB1C` and `BB58` copy 41 bytes into `0C00`; `BF58` copies 41 bytes
+  back from `0C00` to `9083`. The window ends at `0C28`. `0CFC` falls outside
+  it. A passive listener could see replies if another client initiated this
+  exchange, but silence would not establish the flag's state. The previous
+  13 EC snapshots used `COL01` report `A0`; their feature group `000B`
+  is unrelated to `COL04` report ID `0B`.
+- No dedicated WMI getter or ACPI field exposing `0CFC` was found. The DSDT
+  field `TPVD` at offset `FC` belongs to `EROM` (`FE708900`), not this bank.
+  No raw memory access, service-mode commands, driver changes or new adapter
+  tests were performed. The live value is unknown. Do not use this flag
+  as an attachment detector or an automatic recovery switch.
+
+### Installed Acer lighting plug-ins and the legacy WMI path
+
+Checked the signed `AcerECKeyboardController.dll` and `AcerECLightbarController.dll`
+from the installed PredatorService driver package (both 1.0.3.10). The following
+addresses are RVAs within each DLL. The DLLs were inspected offline; the test
+used direct WMI calls with `AcerLightingService` stopped.
+
+- The keyboard plug-in checks the HID lighting list first (`8817`, `10E80`)
+  and looks for keyboard target `21`. The HID usage-page checks at `13A40`
+  (keyboard) and `1BFC0` (lightbar) both require `FF5A`. Only ENEK5130 matched
+  on this machine. Runtime writes use feature `A4` via `HidD_SetFeature`
+  (`12E38` → `F300` and `1B6AE` → `17AD0`). A failed call closes the handle.
+  No route from those writes to the service collection `COL04` was identified.
+- `COL04` has usage page `FF00`, a 3-byte feature and 42-byte input/output
+  reports with ID `0B`. The `EcHID` feature operations identified in
+  `AcerLightingService.exe` 1.0.1050.7 use `A0`, matching `COL01`. No service
+  transfer was sent to `COL04`.
+- The keyboard plug-in also contains a WMI `SendColors` branch (`6210`).
+  For the observed type 172 version bytes `02 5E`, the test reproduced the
+  16-byte `SetGamingLED` request (byte 0 = 8, byte 5 = `0F`), followed by
+  `SetGamingKBBacklight` (byte 2 = 100, bytes 8/9 = 3/1, others zero), then
+  `SetGamingRgbKb` for zone masks 1, 2, 4, 8. Earlier tests omitted the first
+  request and used a different brightness payload and order.
+- With XHC4 free, each colour was held for three seconds. All calls returned
+  zero and all four WMI zones read back `0000FF00` then `FF000000`. The owner
+  saw continuous green. The original WMI state, including `00329000` per zone
+  and mask `0F`, was restored and the saved green HID paint succeeded.
+  This sequence provides no verified colour fallback. Keep WMI brightness
+  separate from RGB reachability.
+
+### COL04 lighting experiments (AN18-61, EC 1.08, 2026-12-27)
+
+These first two colour tests used the service interface with the owner's approval. Both
+USB-C ports were empty and the notebook ran on battery. No firmware was flashed.
+
+An offline model followed the bank 1 initialisation (`DDFE`) and mode (`E025`)
+paths and the bank 2/3 mailbox handlers. It compared the selected channel,
+address and expected payloads at the transfer routines. The bus operations,
+timing and target hardware were simulated. Explicit exit cleared the modelled
+channel flag even after an injected failure at each of the six initialisation
+steps. Closing the HID exchange alone left the modelled flag set.
+
+| Live test | EC response | Owner's observation |
+|---|---|---|
+| Empty operation, no channel session | 42 bytes, `0B 00 5A 00` in 12 ms, as expected | No colour requested |
+| Initialisation with four blue RGB triples | Entry, six transfers and exit acknowledged | Default rainbow appeared once, then HID restored green |
+| Mode path with both RGB triples blue | Entry, four transfers and exit acknowledged | Keyboard stayed green for the five-second observation |
+
+Both colour tests explicitly exited the channel session before closing the
+exchange. Subsequent `A4` green writes through ENE succeeded; both ENE nodes
+were healthy and the WMI keyboard and zone values matched the original state.
+The internal flag itself could not be read. The rainbow is evidence of a
+visible effect during the first sequence. It does not identify which step
+caused it, establish a controller reset, or demonstrate recovery with XHC4
+occupied. The owner subsequently noticed that the lightbar had turned blue;
+the keyboard and lightbar observations must be tracked separately.
+
+### Isolating the EC keyboard paint from the rainbow (2026-12-27)
+
+Follow-up tests on the same AN18-61, BIOS 1.53 / EC 1.08, Windows, battery
+power, UCSI disabled. `COL04` belongs to Acer `1025:174B`, not ENEK5130.
+Each test used an explicit channel exit and closed the exchange. The owner
+observed the physical LEDs; a mailbox acknowledgement alone is insufficient.
+
+- The `E025` mode path with red in the first triple and yellow in the second
+  made the **lightbar red** while the keyboard stayed green. Profile Eco and
+  green keys were restored through ENE and confirmed visually.
+- With the port free, `C2` alone caused no visible change. `CF` alone produced
+  the default keyboard rainbow. Neither caused a Windows HID reset event or
+  a new ENE arrival timestamp. The original open ENE handle remained usable.
+  This cannot rule out an internal controller state change.
+- With an empty adapter on XHC4, green via ENE succeeded in 14 ms then failed
+  in 1024 ms. `CF` via EC produced the rainbow, but ENE still failed in 1026 ms.
+  Green returned when the adapter was removed. The cause of that return is
+  unknown (delayed write, wake, or another writer). **CF is not a verified reset.**
+- Replaying the `DDFE` four-zone colour write and `C2` **without CF** turned
+  the keys blue. The modelled SMBus sequence on EC channel 3 (address byte
+  `CE`) was `00 80 F2`, `03 0C` followed by four RGB triples, `00 80 E0`,
+  `01 C2`. Only uniform blue and green were verified in this trial. Later
+  tests confirmed four independent zones. Do not append `01 CF`.
+
+| XHC4 condition | ENE before EC test | Owner-observed EC result |
+|---|---|---|
+| Empty adapter | Green failed in 1039 ms | Blue for six seconds, then green with adapter still attached |
+| Samsung C34H89x, first attempt | No ENE write by test | No visible change despite all acknowledgements |
+| Samsung C34H89x, repeat | Green succeeded in 19 ms, later failed in 1048 ms | Blue for ten seconds, then green with display still connected |
+| Samsung C34H89x, EC-only repeat | No ENE write by test; owner woke keyboard first | Blue for ten seconds, then green with display still connected |
+
+No ENE writes by the test between the failed request and the two observed
+colours. In the EC-only repeat, the test sent both colours through `COL04`
+at 22:48:48 and 22:48:58, with no ENE probe write or WMI lighting call.
+Both sessions acknowledged exit. AcerHelper was running in the background.
+A deliberate HID timeout was unnecessary in this trial. The earlier negative
+result remains unexplained. The ENE PnP nodes remained present. This is a demonstrated
+static-colour bypass during a write failure, not evidence for Code 10,
+independent zone addressing, animated effects or reliable unattended use.
+The diagnostic exchange is not part of AcerHelper's runtime.
+
+**Healthy ENE control, monitor disconnected.** With the keyboard awake, a
+single ENE handle stayed open for red via HID (21 ms), blue via EC `COL04`
+four seconds later, and green via the same HID handle after five more seconds
+(3 ms). The owner saw red → blue → green. Both ENE arrival timestamps were
+unchanged and the trace contained no reset or enumeration events. A previously
+failed ENE write is therefore not required for EC colour control in this
+configuration. This does not establish why the first monitor trial failed.
+
+### EC-only control with Samsung attached and the keyboard asleep
+
+The owner disabled autostart and exited AcerHelper before connecting the
+Samsung to XHC4. Windows saw the hub at 22:58:43 and the display at 22:58:44.
+The test checked that AcerHelper and the lighting services were absent and
+used only `COL04` for colour, with no ENE test write or WMI lighting call.
+The first cycle was not observed. The owner saw blue → green on the repeat
+at 22:59:52 and 23:00:02. No SPB-HIDI2C enumeration failures or reset commands
+were logged in the two trace windows. Both ENE nodes retained their 21:20:58
+arrival time. This avoids inducing a timeout; it does not test whether a
+concurrent ENE write would have succeeded.
+
+With the same monitor and application state, the owner let the keyboard go
+dark by its normal idle timeout before each of two individual EC writes:
+
+| Time | Colour before timeout | Single EC write | Before keypress | After built-in Shift |
+|---|---|---|---|---|
+| 23:01:14 | Green | Blue | Dark | Blue |
+| 23:02:03 | Blue | Green | Dark | Green |
+
+Both exchanges acknowledged exit before the keypress. No repaint was sent
+on wake. For static colour in this configuration, the EC kept the new colour
+without waking the LEDs. This could explain an apparently ineffective test
+if both colours were sent while dark. Explicit zero brightness, lid closure,
+system sleep and persistence across reboot were not tested here.
 

@@ -381,7 +381,11 @@ internal sealed class AppController
         // alive with no window at all, so a process that stays behind is a process the session manager has to
         // report as refusing to quit.
         windows.SessionEnding += ExitApp;
-        var tray = new TrayController(d, ApplyProfile, windows.ToggleMain, windows.OpenMain, windows.ShowLighting, ExitApp);
+        var tray = new TrayController(d, ApplyProfile, windows.ToggleMain, windows.OpenMain, windows.ShowLighting, () =>
+        {
+            SessionExit.RecordExit();
+            ExitApp();
+        });
         return (vm, windows, tray, lighting);
     }
 

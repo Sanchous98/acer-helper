@@ -1,4 +1,5 @@
 using AcerHelper.Domain;
+using AcerHelper.Infrastructure.Lighting;
 using AcerHelper.Infrastructure.Vendors.Generic;
 
 namespace AcerHelper.Infrastructure.Vendors.Acer;
@@ -24,7 +25,7 @@ public sealed partial class AcerDevice
     // (then SetProfile keeps doing WMI alone, exactly as before). See AcerEcHidController.
     private AcerEcHidController? _ec;
 
-    partial void InitVendor()
+    partial void InitVendor(string? product)
     {
         Own(_gaming = new WmiInvoker("AcerGamingFunction"));
         if (!_gaming.Available)
@@ -112,12 +113,41 @@ public sealed partial class AcerDevice
         if (_apge.Available && UsbDecode(UiGet(_apge, UsbQuery)) >= 0)
             Declare(new ChoiceSetting { Key = "usb_charging", Port = new ChoicePort(UsbLevels, GetUsb, SetUsb) });
         var bl = _apge.Available ? UiGet(_apge, BlQuery) : ulong.MaxValue;
-        if (bl is BlGetOn or BlGetOff)
-            Declare(new FlagSetting { Key = "backlight_timeout", Port = new FlagPort(GetBacklight, SetBacklight) });
-
-        WireRgb(ReadKbBrightness);
+        var nitro = string.Equals(product, "Nitro AN18-61", StringComparison.OrdinalIgnoreCase);
+        if (nitro && _ec != null && _model.Zones == 4 && _model.Lightbar && HasCol04Firmware())
+        {
+            if (Duration(bl) != null)
+                Declare(new ChoiceSetting { Key = "backlight_timeout", Port = new ChoicePort(
+                    [new("0", "level.off"), new("10", "power.duration_10s"), new("20", "power.duration_20s"),
+                     new("30", "power.duration_30s")], () => Duration(UiGet(_apge, BlQuery)), SetDuration) });
+            var rgb = new RgbDevice(new Col04Controller(_ec, ReadKbBrightness, ApplyFallbackBrightness));
+            Lighting = rgb;
+            _col04 = rgb; // stop the worker before disposing the EC and WMI transports
+        }
+        else
+        {
+            if (bl is BlGetOn or BlGetOff)
+                Declare(new FlagSetting { Key = "backlight_timeout", Port = new FlagPort(GetBacklight, SetBacklight) });
+            WireRgb(ReadKbBrightness, nitro ? ApplyFallbackBrightness : null);
+        }
 
         Own(Hotkeys = new AcerHotkeys());
+    }
+
+    private RgbDevice? _col04;
+
+    public override void Dispose()
+    {
+        _col04?.Dispose();
+        base.Dispose();
+    }
+
+    private static bool HasCol04Firmware()
+    {
+        using var session = WmiSession.Connect(@"root\CIMV2", out _);
+        using var bios = session?.QueryFirst("SELECT SMBIOSBIOSVersion, EmbeddedControllerMajorVersion, EmbeddedControllerMinorVersion FROM Win32_BIOS", out _);
+        return bios?.GetString("SMBIOSBIOSVersion") == "V1.53" &&
+            bios.GetInt("EmbeddedControllerMajorVersion") == 1 && bios.GetInt("EmbeddedControllerMinorVersion") == 8;
     }
 
     // ---- performance profiles (misc-setting indices 0x0B current / 0x0A supported-mask) ----
@@ -191,18 +221,63 @@ public sealed partial class AcerDevice
     private bool GetBacklight() => UiGet(_apge, BlQuery) == BlGetOn;
     private (bool, string?) SetBacklight(bool on) => UiSet(_apge, on ? BlSetOn : BlSetOff);
 
+    internal static string? Duration(ulong value) => value switch
+    {
+        BlGetOff => "0", 0x0A0000080000 => "10", 0x140000080000 => "20", BlGetOn => "30", _ => null
+    };
+
+    private (bool, string?) SetDuration(string id)
+    {
+        if (_ec == null || id is not ("0" or "10" or "20" or "30")) return (false, null);
+        bool ok = false;
+        _ec.LightingTransaction(() =>
+        {
+            var current = Duration(UiGet(_apge, BlQuery));
+            if (current == null) return;
+            if (id == current) { ok = true; return; }
+            if (id == "0") { ok = SetBacklight(false).Item1; return; }
+            // The existing APGeAction switch enables the standard 30 s policy.
+            // The COL01 codec deliberately refuses a disabled input.
+            if (current == "0" && !SetBacklight(true).Item1) return;
+            ok = (current == "0" && id == "30") || _ec.SetLightingTimer(byte.Parse(id));
+            if (!ok && current == "0") SetBacklight(false);
+        });
+        return (ok, null);
+    }
+
     // ---- RGB keyboard brightness read-back (via the gaming WMI; the RGB itself is a write-only HID
     // controller — see EneHidController). Injected into the keyboard RgbZone so the UI can sync to Fn keys. ----
-    private int? ReadKbBrightness()
+    private byte[]? ReadKbState()
     {
         try
         {
             using var o = _gaming.Invoke("GetGamingKBBacklight", new Dictionary<string, object> { ["gmInput"] = KbBacklightQuery });
             if (o == null || o.GetByte("gmReturn") != 0) return null;
-            var d = o.GetBytes("gmOutput");
-            return d.Length > KbBrightnessByte ? Math.Clamp(d[KbBrightnessByte], (byte)0, (byte)100) : null;
+            return o.GetBytes("gmOutput");
         }
         catch { return null; }
+    }
+
+    private int? ReadKbBrightness() => ReadKbState() is { Length: > KbBrightnessByte } d
+        ? Math.Min(d[KbBrightnessByte], (byte)100) : null;
+
+    // AN18-61: the EC can still accept brightness while ENEK5130 is in Code 10.
+    // Read first so a four-zone paint only triggers one change and the EC keeps its own effect.
+    private void ApplyFallbackBrightness(byte brightness)
+    {
+        if (BrightnessCommand(ReadKbState(), brightness) is { } command)
+            _gaming.Invoke("SetGamingKBBacklight", "gmInput", command, "gmOutput");
+    }
+
+    internal static byte[]? BrightnessCommand(byte[]? state, byte brightness)
+    {
+        if (state is not { Length: 15 } || state[KbBrightnessByte] > 100 ||
+            brightness > 100 || state[KbBrightnessByte] == brightness) return null;
+
+        byte[] command = [.. state, 0]; // Get returns 15 bytes; Set expects 16
+        command[KbBrightnessByte] = brightness;
+        command[9] = 1; // apply
+        return command;
     }
 
     // ---- WMI call helpers ----

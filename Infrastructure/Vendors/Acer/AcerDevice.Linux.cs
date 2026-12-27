@@ -56,7 +56,7 @@ public sealed partial class AcerDevice
     // purpose when ours could not be built.
     private bool _fanPortBuilt;
 
-    partial void InitVendor()
+    partial void InitVendor(string? product)
     {
         // The mainline wiring runs FIRST and is one call with no early return on the way to it. Everything inside
         // is independent of everything else — hidraw, the hwmon chip and platform-profile are three separate

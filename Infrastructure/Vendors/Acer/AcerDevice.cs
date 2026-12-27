@@ -27,7 +27,7 @@ public sealed partial class AcerDevice : GenericDevice
         // leaving the slot null) is what lets the shared card state the refusal instead of silently omitting
         // the capability.
         GpuMux = AcerGpuMux.Unsupported;
-        InitVendor();
+        InitVendor(product);
     }
 
     /// <summary>Per-OS: create the Acer transports and wire the proprietary ports. Windows talks WMI; Linux
@@ -36,7 +36,7 @@ public sealed partial class AcerDevice : GenericDevice
     /// the legacy ACPI alias, which fans out to every handler and has no readable state) and its hwmon chip for
     /// fans and temperatures. Both come up from the module parameters the installer writes, so there is no
     /// out-of-tree module anywhere in this backend. See AcerDevice.Windows.cs / AcerDevice.Linux.cs.</summary>
-    partial void InitVendor();
+    partial void InitVendor(string? product);
 
     // USB-charging levels (ids = battery-threshold percentages, "0" = off). OS-agnostic — the same choices
     // on both backends — so it lives here rather than duplicated in each InitVendor.
@@ -54,9 +54,9 @@ public sealed partial class AcerDevice : GenericDevice
     /// keyboard even while that keyboard cannot be driven — a wedged controller must not remove the Lighting
     /// section, only mark it (see <see cref="IRgbDevice.Reachable"/>). The else branch is therefore the model's
     /// own "no RGB on this machine" case.</summary>
-    private void WireRgb(Func<int?>? readKeyboardBrightness)
+    private void WireRgb(Func<int?>? readKeyboardBrightness, Action<byte>? fallbackBrightness = null)
     {
-        var rgb = new EneHidController(_model.Zones, _model.Lightbar, readKeyboardBrightness);
+        var rgb = new EneHidController(_model.Zones, _model.Lightbar, readKeyboardBrightness, fallbackBrightness);
         if (rgb.Zones.Count > 0) { var dev = new RgbDevice(rgb); Lighting = dev; Own(dev); }
         else rgb.Dispose();
     }

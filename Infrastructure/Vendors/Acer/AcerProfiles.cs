@@ -49,6 +49,9 @@ public static class AcerProfiles
     /// <summary>All standard profiles, display order.</summary>
     public static readonly IReadOnlyList<PerformanceProfile> All = Table.Select(Make).ToList();
 
+    internal static ProfileKind? KindForFlash(AccentColor color) =>
+        Table.FirstOrDefault(e => e.Flash.Equals(color))?.Kind;
+
     /// <summary>NitroSense parity: which of these profiles the Acer firmware makes available on each power
     /// source — on battery only Eco and Balanced, on AC only Quiet, Balanced, Performance and Turbo (Eco is
     /// absent there, exactly as NitroSense hides it). Declared here, beside the table, because it is the same

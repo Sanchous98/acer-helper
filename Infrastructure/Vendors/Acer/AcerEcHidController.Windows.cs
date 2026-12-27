@@ -42,6 +42,7 @@ internal sealed partial class AcerEcHidController
         {
             var stream = _stream ??= _device.Open();
             stream.SetFeature(send);
+            if (send[3] == 0x0A && send[4] == 0) Thread.Sleep(90);
             stream.GetFeature(reply);
             return true;
         }
@@ -61,4 +62,37 @@ internal sealed partial class AcerEcHidController
     }
 
     private partial void CloseTransport() => _stream?.Dispose();
+
+    internal void LightingTransaction(Action operation)
+    {
+        lock (_ioGate)
+        {
+            lock (_gate) { if (_stopping) throw new ObjectDisposedException(nameof(AcerEcHidController)); }
+            operation();
+        }
+    }
+
+    // Query, apply and verify without interleaving another EC request.
+    internal bool SetLightingTimer(byte? seconds = null)
+    {
+        lock (_ioGate)
+        {
+            byte[] Query()
+            {
+                var reply = new byte[FeatureLen];
+                reply[0] = Frame;
+                return ReadFeature(AcerEcLightingTimer.Query(), reply) ? reply : [];
+            }
+            var before = Query();
+            var set = seconds is byte duration ? AcerEcLightingTimer.WithTimeout(before, duration)
+                                              : AcerEcLightingTimer.Reapply(before);
+            if (set == null) return false;
+            var ack = new byte[FeatureLen];
+            ack[0] = Frame;
+            if (!ReadFeature(set, ack) || !ack.AsSpan().StartsWith((ReadOnlySpan<byte>)[Frame, 0, ReplyAccepted, 10, 0]))
+                return false;
+            var after = Query();
+            return AcerEcLightingTimer.Reapply(after) is { } actual && actual.SequenceEqual(set);
+        }
+    }
 }

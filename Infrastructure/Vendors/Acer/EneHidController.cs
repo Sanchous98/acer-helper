@@ -38,9 +38,12 @@ internal sealed partial class EneHidController : IRgbController
     // the section is built with its stored values, and this flag is the one thing that says the writes are not
     // landing. It also recovers, because the writer re-opens the transport on every write.
     private volatile bool _reachable;
+    private readonly Action<byte>? _fallbackBrightness;
 
-    public EneHidController(int keyboardZones, bool hasLightbar, Func<int?>? readKeyboardBrightness)
+    public EneHidController(int keyboardZones, bool hasLightbar, Func<int?>? readKeyboardBrightness,
+        Action<byte>? fallbackBrightness = null)
     {
+        _fallbackBrightness = fallbackBrightness;
         _reachable = OpenTransport();   // a probe, NOT a gate — see _reachable
 
         // Feature writes go through a single background worker (see SetFeature), never the caller's (UI) thread:
@@ -223,6 +226,10 @@ internal sealed partial class EneHidController : IRgbController
     internal static bool SameRegion(byte[] a, byte[] b)
         => a.Length > 9 && b.Length > 9 && a[1] == b[1] && a[2] == b[2] && a[9] == b[9];
 
+    // The profile flash also targets the keyboard but its zero byte is NOT a brightness request.
+    internal static byte? KeyboardBrightness(byte[] report) =>
+        report[1] == TgtKeyboard && report[2] != OpMode ? report[3] : null;
+
     private void WorkerLoop()
     {
         while (true)
@@ -240,6 +247,12 @@ internal sealed partial class EneHidController : IRgbController
             // RESULT is the controller's answer to "did the transport work just now" — the one thing the UI is
             // told, so a wedged device shows up as such instead of as a section that silently does nothing.
             try { _reachable = WriteFeature(report); } catch { _reachable = false; /* keep the worker alive */ }
+            // WMI only covers brightness. Keep reporting HID unavailable for colours and the lightbar.
+            if (!_reachable && _fallbackBrightness != null && KeyboardBrightness(report) is byte brightness)
+            {
+                try { _fallbackBrightness(brightness); }
+                catch { /* a failed EC call must not stop HID recovery */ }
+            }
             // Space the next report (see PacingMs). Outside _gate, so SetFeature can keep enqueuing meanwhile;
             // a trailing sleep with nothing queued only delays the worker's return to Wait — harmless.
             if (PacingMs > 0) Thread.Sleep(PacingMs);

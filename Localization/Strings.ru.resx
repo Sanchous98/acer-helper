@@ -304,7 +304,7 @@
     <value>Световая панель следует за профилем производительности</value>
   </data>
   <data name="light.controller_unavailable" xml:space="preserve">
-    <value>Контроллер подсветки не отвечает. Настройки сохранены и будут применены, как только он ответит — возможно, Windows сообщает о проблеме с самим устройством (в Диспетчере устройств оно помечено предупреждением).</value>
+    <value>Контроллер RGB недоступен. Настройки сохранены. Закройте другие приложения управления подсветкой и перезапустите AcerHelper.</value>
   </data>
   <data name="light.zone" xml:space="preserve">
     <value>Зона {0}</value>
@@ -491,6 +491,9 @@
   </data>
   <data name="power.duration_10s" xml:space="preserve">
     <value>10 с</value>
+  </data>
+  <data name="power.duration_20s" xml:space="preserve">
+    <value>20 с</value>
   </data>
   <data name="power.duration_30s" xml:space="preserve">
     <value>30 с</value>
