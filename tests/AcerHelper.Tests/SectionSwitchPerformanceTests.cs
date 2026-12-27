@@ -264,7 +264,7 @@ public class SectionSwitchPerformanceTests
 
         Assert.Contains("Task.Run(", body, StringComparison.Ordinal);          // off the dispatcher
         Assert.Contains("_ = Task.Run(", body, StringComparison.Ordinal);      // ...and actually started
-        Assert.Contains("PostNotify(", body, StringComparison.Ordinal);        // the failure marshals back to the UI
+        Assert.Contains("PostError(", body, StringComparison.Ordinal);         // the failure marshals back to the UI
         Assert.DoesNotContain("Notify(Loc", body, StringComparison.Ordinal);   // ...not reported inline on the UI thread
     }
 

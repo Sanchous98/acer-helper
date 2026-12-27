@@ -43,7 +43,7 @@ public class PopupPlacementTests
     {
         var path = Path.Combine(Root(), relativePath.Replace('/', Path.DirectorySeparatorChar));
         Assert.True(File.Exists(path), $"the tree no longer has '{relativePath}' — this guard is looking at nothing");
-        return File.ReadAllText(path);
+        return File.ReadAllText(path).ReplaceLineEndings("\n");
     }
 
     /// <summary>What the popup positioner does with a popup's ideal rectangle: the horizontal clamp, in the
