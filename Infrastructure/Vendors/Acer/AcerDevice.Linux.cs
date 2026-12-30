@@ -1,5 +1,6 @@
 using System.IO;
 using AcerHelper.Domain;
+using AcerHelper.Infrastructure.Lighting;
 using AcerHelper.Infrastructure.Vendors.Generic;
 
 namespace AcerHelper.Infrastructure.Vendors.Acer;
@@ -8,9 +9,10 @@ namespace AcerHelper.Infrastructure.Vendors.Acer;
 // encodings below. All the Acer-on-Linux encoding lives here (node names + trivial formats).
 //
 // TWO tiers, and BOTH are module-free by construction:
-//   1. the two HID interfaces — RGB and the EC performance-envelope channel — over raw hidraw, module-free
-//      (RGB reuses the cross-platform EneHidController brick: same ENE device and packets as Windows; on recent
-//      models it is HID-over-I2C, not USB);
+//   1. the Acer HID interface (1025:174B) over raw hidraw: the EC performance-envelope channel, the power-source
+//      read, and — on the Nitro AN18-61 with the matching EC firmware — the COL04 lighting collection. The old
+//      ENE HID lighting path is intentionally gone on Linux: the ENE controller stops accepting keyboard writes
+//      when a device is attached to the first USB-C port, while COL04 on the EC keeps working;
 //   2. mainline acer-wmi, opened by the module parameter the installer writes (predator_v4=1 — the flag upstream
 //      added for models outside its DMI table): the profile set off the acer-wmi handler's own platform-profile
 //      class node, and fan telemetry, fan control and the CPU/GPU temperatures off its `acer` hwmon chip.
@@ -63,7 +65,7 @@ public sealed partial class AcerDevice
         // kernel interfaces — and the shape this file once had (a module probe, then a `return` before the
         // profiles) is how the EC channel and the profile port got thrown away together on a machine that had the
         // mainline driver and no module.
-        WireMainline();
+        WireMainline(product);
 
         SetStatusLine();
     }
@@ -104,19 +106,48 @@ public sealed partial class AcerDevice
         StatusMessage = "status.fans_read_only";
     }
 
-    private void WireMainline()
+    /// <summary>Whether the DMI firmware is the one the COL04 protocol was reverse-engineered on (Nitro AN18-61
+    /// BIOS V1.53, EC 1.08). Linux exposes the EC release as a DMI string ("1.8" on this machine); parse both
+    /// sides numerically so "1.8" and "1.08" both match 1.8 without accepting a different release such as 1.80.
+    /// </summary>
+    private static bool HasCol04Firmware()
     {
-        // RGB is the ENE HID controller — the very same device (and packets) as on Windows, reached via hidraw.
-        // It is independent of everything below (an HID interface, not a platform driver), so it is wired first
-        // and unconditionally. No brightness read-back here: the gaming-WMI getter that provides it on Windows
-        // has no mainline equivalent (the ENE channel is write-only).
-        WireRgb(readKeyboardBrightness: null);
+        try
+        {
+            var bios = File.ReadAllText("/sys/class/dmi/id/bios_version").Trim();
+            var ec = File.ReadAllText("/sys/class/dmi/id/ec_firmware_release").Trim();
+            return bios.Equals("V1.53", StringComparison.OrdinalIgnoreCase) && EcReleaseMatches(ec, 1, 8);
+        }
+        catch { return false; }
+    }
 
-        // The EC HID performance-envelope channel is likewise independent of the platform interfaces. UNTESTED on
-        // Linux hardware: absent or unwritable just means Available = false and the profile path behaves exactly
-        // as it did before.
+    private static bool EcReleaseMatches(string text, int major, int minor)
+    {
+        var parts = text.Split('.');
+        return parts.Length == 2 && int.TryParse(parts[0], out var parsedMajor) &&
+               int.TryParse(parts[1], out var parsedMinor) && parsedMajor == major && parsedMinor == minor;
+    }
+
+    private void WireMainline(string? product)
+    {
+        // The EC HID channel is independent of the platform interfaces. UNTESTED on Linux hardware: absent or
+        // unwritable just means Available = false and the profile path behaves exactly as it did before.
         var ec = new AcerEcHidController();
         if (ec.Available) Own(_ec = ec); else ec.Dispose();
+
+        // Lighting. The Nitro AN18-61 drives its keyboard and lightbar through the EC's COL04 collection, the
+        // same workaround the Windows backend uses: the ENE HID controller stops accepting keyboard writes when
+        // a device is attached to the first USB-C port, while the Acer EC keeps working. The firmware match is
+        // the one the COL04 protocol was measured on (BIOS V1.53, EC 1.08), and the RGB model must be the
+        // four-zone keyboard + lightbar this machine has. The old ENE HID transport is removed on Linux rather
+        // than kept as a fallback: these machines would pick it and walk straight back into the known wedge.
+        var nitro = string.Equals(product, "Nitro AN18-61", StringComparison.OrdinalIgnoreCase);
+        if (nitro && _ec != null && _model.Zones == 4 && _model.Lightbar && HasCol04Firmware())
+        {
+            var rgb = new RgbDevice(new Col04Controller(_ec, readLevel: null, setLevel: null));
+            Lighting = rgb;
+            _col04 = rgb;
+        }
 
         // The GPU power envelope as a control of its own — same wiring and same reasoning as
         // AcerDevice.Windows.cs: the SAME EC channel offered as a port, declared only where the channel exists.

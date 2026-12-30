@@ -1,16 +1,25 @@
 # Acer Nitro AN18-61: lighting through the Acer EC (COL04)
 
-**Scope:** one AN18-61, Windows 11, BIOS 1.53, EC 1.08. Observations on
-2026-12-27. Hexadecimal numbers below refer to bytes unless labelled otherwise.
+**Scope:** one AN18-61, Windows 11 and Bazzite Linux, BIOS 1.53, EC 1.08.
+Windows observations on 2026-12-27; the Linux transport was implemented and
+validated on 2026-12-30. Hexadecimal numbers below refer to bytes unless
+labelled otherwise.
 The [codec](../Infrastructure/Vendors/Acer/AcerCol04Lighting.cs) builds reports
-and checks replies offline. Windows uses [Col04Controller](../Infrastructure/Vendors/Acer/Col04Controller.Windows.cs)
+and checks replies offline. Both OSes use [Col04Controller](../Infrastructure/Vendors/Acer/Col04Controller.cs)
 for `Nitro AN18-61` with BIOS `V1.53`, EC `1.08`, four zones, lightbar and
-the Acer EC HID interface. Other configurations keep the ENE backend.
-The [session transport](../Infrastructure/Vendors/Acer/Col04Session.Windows.cs)
+the Acer EC HID interface (Linux reads the same facts from DMI:
+`bios_version=V1.53`, `ec_firmware_release=1.8`). Windows keeps the ENE
+backend for other configurations; Linux removed its old ENE HID lighting
+transport — the controller wedges on the first USB-C port and the EC path
+is the replacement.
+The [Windows transport](../Infrastructure/Vendors/Acer/Col04Session.Windows.cs)
 opens COL04 exclusively, checks the descriptor and signature, and refuses
-sessions while OpenRGB, SignalRGB or AcerLightingService is running.
+sessions while OpenRGB, SignalRGB or AcerLightingService is running. The
+[Linux transport](../Infrastructure/Vendors/Acer/Col04Session.Linux.cs)
+finds the `1025:174B` hidraw node by its report descriptor, shares the node
+with the EC controller and the Turbo-key reader, and filters unrelated
+reports by report ID.
 There is no automatic switch to ENE after a COL04 failure.
-The combined application workflow still needs visual validation.
 [Test vectors](../tests/AcerHelper.Tests/AcerCol04LightingTests.cs) require no hardware.
 
 The EC can change keyboard colour while the ENE HID path is failing on USB-C.
@@ -441,15 +450,28 @@ They are deliberately excluded from the codec and were not probed live.
 | `D3` | `14EF` / `22B9` | Calls the renderer near `53A2` |
 | `D4` | `150E` / `22D3` | Scales a timing-table value by five |
 
-## Linux mapping (unverified on Bazzite)
+## Linux mapping (validated on Bazzite, 2026-12-30)
 
-Use the `1025:174B` hidraw node and verify report ID `0B`, usage and lengths
-from its report descriptor. A Linux node may expose several collections.
-Use `HIDIOCGFEATURE` / `HIDIOCSFEATURE` for the three-byte feature and
-`write` / `read` for the 42-byte messages. Bound the wait, use a buffer
-large enough for the whole node and filter unrelated report IDs. Do not
-consume hotkeys or treat an unrelated collection as an acknowledgement.
-The existing COL01 transport uses 65-byte feature reports and cannot
-substitute for these Output/Input transactions. No ENE HID handle, raw
-memory driver or generic EC register access is required by the design.
-Hardware behaviour on Linux has not been validated.
+Linux has one hidraw node per physical HID device, not one per collection, so
+the node is found by its parent `HID_ID` (`1025:174B`) and then matched by the
+report descriptor: application collection usage page `FF00` / usage `02`,
+report ID `0B`, 2-byte feature payload (3 bytes with the report ID) and
+41-byte input/output payloads (42 bytes with the ID). The descriptor parser
+is pinned by the real 612-byte AN18-61 descriptor.
+
+`Col04Session.Linux.cs` uses `HIDIOCGFEATURE` / `HIDIOCSFEATURE` for the
+three-byte feature reports and raw `write` / `read` for the 42-byte messages.
+Reads wait on `poll` with the same 1.5 s deadline as Windows; unrelated
+report IDs (the same node also carries hotkeys and EC replies) are skipped
+without being treated as an acknowledgement. The node is opened shared with
+the EC controller and the Turbo-key reader (`FileShare.ReadWrite`); the EC
+controller's old exclusive open made both of those fail. The existing COL01
+transport uses 65-byte feature reports and still serves the lighting timer
+(90 ms post-set delay on feature `000A`).
+
+The Linux backend wires `Col04Controller` for the Nitro AN18-61 with BIOS
+`V1.53`, EC `1.8`, four zones and a lightbar; the old Linux ENE HID
+transport was deleted rather than kept as a fallback. Testing on the
+reference machine: `Col04Session.Send` read and wrote brightness, static
+green (four zones, `100%`) through the EC, `SetLightingTimer` succeeded, and
+the process opened only `/dev/hidraw4` — no ENE `0CF2:5130` node.

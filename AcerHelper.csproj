@@ -43,6 +43,9 @@
     <Compile Remove="**/*.Linux.cs" Condition="$(TargetFramework.Contains('windows'))" />
     <!-- Исключаем файлы Windows во всех остальных (портируемых) сборках -->
     <Compile Remove="**/*.Windows.cs" Condition="!$(TargetFramework.Contains('windows'))" />
+    <!-- The ENE HID lighting transport is Windows-only now: Linux drives the Nitro AN18-61 through COL04 on
+         the Acer EC (the ENE controller stops accepting keyboard writes when the first USB-C port is in use). -->
+    <Compile Remove="Infrastructure/Vendors/Acer/EneHidController.cs" Condition="!$(TargetFramework.Contains('windows'))" />
   </ItemGroup>
 
   <!-- The Linux installer's input, carried INTO the build output. HardwareAccess reads these from

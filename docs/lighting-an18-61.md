@@ -118,7 +118,11 @@ table at `398B`. See [the receiver analysis](col04-lighting.md#profile-flash).
   on each switch, and that paints the lightbar too. So NitroSense's per-profile lightbar colour is
   software-driven via the global OPMODE write, not an autonomous EC effect.
 
-## What AcerHelper can do (standalone, Windows HID / Linux hidraw)
+## What AcerHelper can do (standalone, Windows HID / Linux EC COL04)
+
+> On Linux the Nitro AN18-61 drives lighting through the Acer EC's COL04 collection; see
+> [COL04 lighting protocol](col04-lighting.md). The ENE HID path described in this section is what Windows
+> uses (and keeps as its fallback for other configurations); the old Linux ENE HID transport was removed.
 
 Governed by a single vendor-scoped flag, "Lightbar follows performance profile" (stored under the backend key
 `acer.lightbarFollowsProfile` in the neutral `Settings.DeviceSettings` bag; surfaced via `IRgbDevice.ProfileFollowKey`):
@@ -194,9 +198,8 @@ wait out `AdoptReadIntervalMs` inside the panel's own read loop, while a **fresh
 reads at once. Bounded cost, not a dropped intent.
 
 Colour order on the wire is mode-dependent — **R,G,B** for arbitrary-colour writes (keyboard STATIC, lightbar),
-**B,G,R** for the OPMODE profile-flash whitelist (see the `A4` layout note above). On Linux the identical `A4`
-report goes via
-`ioctl(HIDIOCSFEATURE)` / write to `/dev/hidrawN` for the `enek5130` device — no Acer services needed.
+**B,G,R** for the OPMODE profile-flash whitelist (see the `A4` layout note above). This is the Windows ENE
+path; Linux no longer sends `A4` writes and uses COL04 on the Acer EC instead.
 
 ## Clamshell keep-awake: blank the backlight while the lid is shut
 
@@ -443,17 +446,18 @@ TWO `Set` calls / two flashes before, ONE after) is pinned in `ProfileWriteDedup
 
 ## How the app drives the ENE controller — implementation notes
 
-`EneHidController` is a **cross-platform codec** (the `A4` packet plus the zone model) with per-OS transport
-partials. It is the **same controller OpenRGB drives**: `VID 0x0CF2` / `PID 0x5130`, **11-byte feature reports,
-report id `0xA4`**. The packets are identical on every OS; only the transport differs.
+`EneHidController` is the ENE `A4` packet codec plus the zone model. It is the **same controller OpenRGB
+drives**: `VID 0x0CF2` / `PID 0x5130`, **11-byte feature reports, report id `0xA4`**.
 
-- **Windows**: HidSharp (Win32 HID API).
-- **Linux**: **hidraw directly** — HidSharp's Linux enumeration only sees **USB** HID, and on several models
-  (e.g. the Nitro AN18-61) this controller hangs off **HID-over-I2C**.
+- **Windows**: HidSharp (Win32 HID API); still the fallback for configurations other than the AN18-61 with
+  the COL04 firmware.
+- **Linux**: the ENE HID transport was **removed**. The Nitro AN18-61 uses COL04 on the Acer EC instead (the
+  ENE controller stops accepting keyboard writes when a device is attached to the first USB-C port); see
+  [COL04 lighting protocol](col04-lighting.md).
 
 Regions are exposed as `RgbZone` bricks: `"Keyboard"` (multi sub-zone) and, on models that have it, `"Lightbar"`.
 **Keyboard brightness read-back is not on this HID interface** — it is the gaming WMI's job (Windows only) — so
-that reader is **injected by `AcerDevice`** and is `null` on Linux. The stream is opened lazily; the class is
+that reader is **injected by `AcerDevice`** on the ENE path. The stream is opened lazily; the class is
 `IDisposable`.
 
 Constants worth knowing (they are the wire, and the zone masks are per-target):
@@ -536,8 +540,8 @@ The rule now:
   by USE: the writer thread stores the outcome of every write (`_reachable = WriteFeature(report)`), so a
   controller that comes back is noticed by the next write and one that dies starts reporting itself.
 - **The writer re-opens the device.** The Windows transport re-enumerates when `_device` is null, at most once
-  per `ProbeBackoffMs = 5 s` — the recovery path that makes an app restart unnecessary (the Linux half already
-  re-opened its hidraw node per write).
+  per `ProbeBackoffMs = 5 s` — the recovery path that makes an app restart unnecessary. (Linux no longer uses
+  this ENE transport; its COL04 session re-opens the EC node per operation.)
 - **The section says so.** `LightingViewModel.ControllerUnavailable` (refreshed each pass by
   `MainViewModel.SyncLightingController`, no hardware read) warns that RGB is unavailable until a HID write lands.
 

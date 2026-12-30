@@ -182,4 +182,59 @@ public class AcerCol04LightingTests
         }
         Assert.Null(AcerEcLightingTimer.Reapply(Convert.FromHexString("A000E00A00".PadRight(130, 'F'))));
     }
+
+    [Fact]
+    public void LinuxDescriptorMatchesTheCol04CollectionOnTheReferenceMachine()
+    {
+        // The actual 612-byte report descriptor of the AN18-61's Acer 1025:174B HID device, read from
+        // /sys/class/hidraw/hidraw4/device/report_descriptor on Bazzite. One Linux hidraw node carries every
+        // collection of the device, so the Linux transport has to find COL04 inside this descriptor.
+        var real = Convert.FromHexString(
+            "0605ff0901a10185a00901150025ff7508954081000902150025ff75089540b100c00620ff0923a101850c" +
+            "0620ff0a09031500250575089501b1010a0e03150026ffff751095016601105500b1020a0f03150026ffff" +
+            "751095016621d1550eb1020620ff0a01021500250675089501a1020a00080a01080a02080a03080a0408" +
+            "0a05080a06088101c00a02021500251075089501a1020a10080a11080a12080a13080a14080a15080a16" +
+            "080a17080a18080a19080a1a080a1b080a1c080a1d080a1e080a1f080a20088101c00a0305150026ffff" +
+            "751095016621d1550e8103c00685ff0902a101850d0a0903150025ff75089501b1010a0e03150026ffff" +
+            "751095016601105500b10209d0150025ff750895018102096515002564750895018102096716000026ff" +
+            "ff751095018102096616000026ffff751095018102096216000026ffff751095018102096b16000026ff" +
+            "ff751095018102093416000026ffff75109501550d8102093016000026ffff75109501550d8102093615" +
+            "0025ff750895018102c00600ff0902a101850b0a00031500250875089501b1020a000315002508750895" +
+            "01b1020902150026ff007508952981020903150026ff00750895299102c005010906a1018532050719e0" +
+            "29e715002501750195088102950175088103950575010508190129059102950175039103950675081500" +
+            "25650507190029dd8100c005880901a1018504090195027508150026ff008100c006acff0901a1018505" +
+            "090195027508150026ff008100c0050c0901a101853319002a3c021500263c02751095018100c0050109" +
+            "0ca10185341500250109c695017501810675078103c0");
+        Assert.Equal(612, real.Length);
+        Assert.True(MatchesDescriptor(real));
+
+        var needle = Convert.FromHexString("0600FF0902A101850B");
+        var at = real.AsSpan().IndexOf(needle);
+        Assert.True(at >= 0);
+        var wrongId = real.ToArray();
+        wrongId[at + needle.Length - 1] = 0x0C;
+        Assert.False(MatchesDescriptor(wrongId));
+
+        Assert.False(MatchesDescriptor(real[..^1]));
+        Assert.False(MatchesDescriptor([]));
+    }
+
+    [Fact]
+    public void DescriptorValidationRequiresTheExactFeatureInputAndOutputLengths()
+    {
+        var descriptor = Convert.FromHexString(
+            "0600FF0902A101850B" +
+            "0A00031500250875089501B102" +
+            "0A00031500250875089501B102" +
+            "0902150026FF00750895298102" +
+            "0903150026FF00750895299102C0");
+        Assert.True(MatchesDescriptor(descriptor));
+
+        // Input 40 bytes instead of 41.
+        var shortInput = descriptor.ToArray();
+        var index = Array.IndexOf(shortInput, (byte)0x29, 20);
+        Assert.True(index > 0);
+        shortInput[index] = 0x28;
+        Assert.False(MatchesDescriptor(shortInput));
+    }
 }

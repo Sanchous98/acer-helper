@@ -71,6 +71,27 @@ public class AcerLinuxWiringTests
     public void TheAcerChipIsFoundByNameAndDriver(string relativePath, string required)
         => Assert.Contains(required, Source(relativePath), StringComparison.Ordinal);
 
+    /// <summary>The Nitro AN18-61 Linux lighting goes through the EC's COL04 collection, not the ENE HID
+    /// controller: the ENE controller stops accepting keyboard writes when a device is attached to the first
+    /// USB-C port, while the EC keeps working. The old Linux ENE HID transport is removed, not kept as a
+    /// fallback — a fallback would be chosen by this very machine and walk back into the known wedge. Windows
+    /// keeps ENE for its other configurations.</summary>
+    [Fact]
+    public void TheNitroLinuxLightingUsesCol04AndTheOldEneTransportIsGone()
+    {
+        var linux = Source("Infrastructure/Vendors/Acer/AcerDevice.Linux.cs");
+        Assert.Contains("new Col04Controller(", linux, StringComparison.Ordinal);
+        Assert.Contains("HasCol04Firmware()", linux, StringComparison.Ordinal);
+        Assert.Contains("bios_version", linux, StringComparison.Ordinal);
+        Assert.Contains("ec_firmware_release", linux, StringComparison.Ordinal);
+        Assert.Contains("Nitro AN18-61", linux, StringComparison.Ordinal);
+        Assert.DoesNotContain("WireRgb", linux, StringComparison.Ordinal);
+        Assert.DoesNotContain("EneHidController", linux, StringComparison.Ordinal);
+        Assert.False(File.Exists(Path.Combine(Root(), "Infrastructure", "Vendors", "Acer", "EneHidController.Linux.cs")),
+            "the Linux ENE HID transport was deleted when lighting moved to COL04");
+        Assert.Contains("EneHidController.cs", Source("AcerHelper.csproj"), StringComparison.Ordinal);
+    }
+
     /// <summary>
     /// NO INHERITED FAN PORT MAY SURVIVE ON AN ACER CHIP.
     ///

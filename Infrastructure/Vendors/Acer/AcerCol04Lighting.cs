@@ -145,6 +145,95 @@ internal static class AcerCol04Lighting
         return [Select(0x80E6), Value(index), Command(), Value(0xCD)];
     }
 
+    /// <summary>Whether a Linux HID report descriptor exposes the COL04 collection this codec speaks to:
+    /// application collection usage page 0xFF00 / usage 0x02 with report ID 0x0B and 2-byte feature,
+    /// 41-byte input and 41-byte output payloads (plus the report ID on the wire). Linux has one hidraw node
+    /// per physical HID device, so the node must be matched by its descriptor, not by a collection path.</summary>
+    internal static bool MatchesDescriptor(ReadOnlySpan<byte> descriptor)
+    {
+        uint usagePage = 0, reportSize = 0, reportCount = 0, reportId = 0;
+        uint localUsage = 0;
+        bool hasLocalUsage = false;
+        ulong featureBits = 0, inputBits = 0, outputBits = 0;
+        var collections = new Stack<bool>();
+        var globals = new Stack<(uint Page, uint Size, uint Count, uint Id)>();
+        bool insideTarget = false, sawTarget = false;
+
+        for (var i = 0; i < descriptor.Length;)
+        {
+            var prefix = descriptor[i++];
+            if (prefix == 0xFE)
+            {
+                if (i + 1 >= descriptor.Length) return false;
+                var longSize = descriptor[i];
+                i += 2 + longSize;
+                if (i > descriptor.Length) return false;
+                continue;
+            }
+
+            var size = prefix & 3;
+            if (size == 3) size = 4;
+            var type = (prefix >> 2) & 3;
+            var tag = (prefix >> 4) & 0xF;
+            if (i + size > descriptor.Length) return false;
+            uint data = 0;
+            for (var j = 0; j < size; j++) data |= (uint)descriptor[i + j] << (8 * j);
+            i += size;
+
+            if (type == 1)
+            {
+                switch (tag)
+                {
+                    case 0x0: usagePage = data; break;
+                    case 0x7: reportSize = data; break;
+                    case 0x8: reportId = data; break;
+                    case 0x9: reportCount = data; break;
+                    case 0xA: globals.Push((usagePage, reportSize, reportCount, reportId)); break;
+                    case 0xB:
+                        if (globals.Count == 0) return false;
+                        (usagePage, reportSize, reportCount, reportId) = globals.Pop();
+                        break;
+                }
+            }
+            else if (type == 2)
+            {
+                if (tag == 0x0) { localUsage = data; hasLocalUsage = true; }
+            }
+            else if (type == 0)
+            {
+                switch (tag)
+                {
+                    case 0xA:   // Collection
+                        var target = data == 1 && usagePage == UsagePage && hasLocalUsage && localUsage == Usage;
+                        var inherited = insideTarget;
+                        collections.Push(inherited);
+                        insideTarget = inherited || target;
+                        if (target) sawTarget = true;
+                        break;
+                    case 0xC:   // End Collection
+                        if (collections.Count == 0) return false;
+                        insideTarget = collections.Pop();
+                        break;
+                    case 0x8:   // Input
+                    case 0x9:   // Output
+                    case 0xB:   // Feature
+                        if (insideTarget && reportId == Id)
+                        {
+                            var bits = (ulong)reportSize * reportCount;
+                            if (tag == 0x8) inputBits += bits;
+                            else if (tag == 0x9) outputBits += bits;
+                            else featureBits += bits;
+                        }
+                        break;
+                }
+                hasLocalUsage = false;
+            }
+        }
+
+        return collections.Count == 0 && globals.Count == 0 && sawTarget && featureBits == 16 &&
+               inputBits == (ReportLength - 1) * 8 && outputBits == (ReportLength - 1) * 8;
+    }
+
     // No sequence number. A stale success can be identified by its lengths or echoed payload,
     // but open/close acknowledgements are identical. Never resend a write on an echo mismatch.
     internal static Reply Classify(ReadOnlySpan<byte> request, ReadOnlySpan<byte> reply)

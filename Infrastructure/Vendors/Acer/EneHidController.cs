@@ -3,15 +3,15 @@ using AcerHelper.Infrastructure.Lighting;
 
 namespace AcerHelper.Infrastructure.Vendors.Acer;
 
-// Cross-platform RGB controller: the ENE HID device (VID 0x0CF2 / PID 0x5130, 11-byte feature report id
-// 0xA4) — the same controller OpenRGB drives. The packets are identical on every OS; only the transport
-// differs, so this file is the Acer packet codec + zone model, and the per-OS partials supply the three
-// transport hooks (OpenTransport/SetFeature/Dispose): Windows uses HidSharp, Linux talks to hidraw directly —
-// HidSharp's Linux enumeration only sees USB HID, and on several models (e.g. Nitro AN18-61) this controller
-// hangs off HID-over-I2C. It exposes its physical regions as RgbZone bricks: "Keyboard" (multi sub-zone) and,
-// on models that have it, "Lightbar". Keyboard brightness read-back isn't on this HID interface — it's the
-// gaming WMI's job (Windows only) — so that reader is injected by AcerDevice (null on Linux).
-// See docs/lighting-an18-61.md.
+// Windows RGB controller for the ENE HID device (VID 0x0CF2 / PID 0x5130, 11-byte feature report id 0xA4) —
+// the same controller OpenRGB drives. Windows keeps this as the fallback for Acer configurations other than
+// the Nitro AN18-61 with the COL04 firmware. On Linux the ENE transport was removed: those machines, and the
+// AN18-61 in particular, drive lighting through the Acer EC's COL04 collection instead (see
+// Col04Controller/Col04Session and docs/col04-lighting.md), because the ENE controller stops accepting
+// keyboard writes when a device is attached to the first USB-C port. It exposes its physical regions as
+// RgbZone bricks: "Keyboard" (multi sub-zone) and, on models that have it, "Lightbar". Keyboard brightness
+// read-back isn't on this HID interface — it's the gaming WMI's job — so that reader is injected by
+// AcerDevice. See docs/lighting-an18-61.md.
 internal sealed partial class EneHidController : IRgbController
 {
     private const int VID = 0x0CF2, PID = 0x5130, FeatureLen = 11;

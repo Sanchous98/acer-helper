@@ -7,8 +7,9 @@ namespace AcerHelper.Infrastructure.Vendors.Acer;
 // Windows: create the Acer transports (WMI) and wire the generic feature holders (DelegatePorts.cs) to the
 // per-feature encoding methods below. All the Acer-on-Windows encoding lives here (indices, bit-packing,
 // magic values) as named methods + a few WMI call helpers; there are no per-feature classes. If the gaming
-// WMI isn't accessible (not elevated) we keep the inherited generic ports and say why. RGB is assembled from
-// the EneHidController brick (the Infrastructure/Lighting RGB framework); hotkeys stay their own class.
+// WMI isn't accessible (not elevated) we keep the inherited generic ports and say why. RGB is the COL04
+// controller on the Nitro AN18-61 with the matching EC firmware, and the EneHidController brick otherwise
+// (the Infrastructure/Lighting RGB framework); hotkeys stay their own class.
 public sealed partial class AcerDevice
 {
     private const ulong LcdOn = 0x1000000000010, LcdOff = 0x10, LcdGetBit = 0x1000000000000;
@@ -134,12 +135,21 @@ public sealed partial class AcerDevice
         Own(Hotkeys = new AcerHotkeys());
     }
 
-    private RgbDevice? _col04;
-
-    public override void Dispose()
+    /// <summary>Assemble the RGB device from the ENE HID controller and adopt it if it has any zones. The
+    /// controller is the same brick as before; only the keyboard-brightness read-back and the AN18-61
+    /// brightness fallback differ, so the backend passes those delegates in. Kept here because the Linux
+    /// backend no longer uses the ENE transport: it drives the Nitro AN18-61 through COL04 on the EC instead.
+    ///
+    /// THE ZONES COME FROM THE MODEL, NOT FROM THE CONTROLLER'S PROBE: <c>EneHidController</c> builds them even
+    /// when the device does not answer (see its ctor), so this adopts the RGB surface of a machine that HAS a lit
+    /// keyboard even while that keyboard cannot be driven — a wedged controller must not remove the Lighting
+    /// section, only mark it (see <see cref="IRgbDevice.Reachable"/>). The else branch is therefore the model's
+    /// own "no RGB on this machine" case.</summary>
+    private void WireRgb(Func<int?>? readKeyboardBrightness, Action<byte>? fallbackBrightness = null)
     {
-        _col04?.Dispose();
-        base.Dispose();
+        var rgb = new EneHidController(_model.Zones, _model.Lightbar, readKeyboardBrightness, fallbackBrightness);
+        if (rgb.Zones.Count > 0) { var dev = new RgbDevice(rgb); Lighting = dev; Own(dev); }
+        else rgb.Dispose();
     }
 
     private static bool HasCol04Firmware()

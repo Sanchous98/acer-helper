@@ -216,6 +216,42 @@ internal sealed partial class AcerEcHidController : IDisposable
         };
     }
 
+    /// <summary>Run one lighting operation under the EC transport lock, so a COL04 session and the envelope
+    /// writer cannot interleave their feature transactions. The COL04 transport opens its own node handle; the
+    /// lock is the shared half. Stops accepting work once the controller is being disposed.</summary>
+    internal void LightingTransaction(Action operation)
+    {
+        lock (_ioGate)
+        {
+            lock (_gate) { if (_stopping) throw new ObjectDisposedException(nameof(AcerEcHidController)); }
+            operation();
+        }
+    }
+
+    // Query, apply and verify without interleaving another EC request.
+    internal bool SetLightingTimer(byte? seconds = null)
+    {
+        lock (_ioGate)
+        {
+            byte[] Query()
+            {
+                var reply = new byte[FeatureLen];
+                reply[0] = Frame;
+                return ReadFeature(AcerEcLightingTimer.Query(), reply) ? reply : [];
+            }
+            var before = Query();
+            var set = seconds is byte duration ? AcerEcLightingTimer.WithTimeout(before, duration)
+                                              : AcerEcLightingTimer.Reapply(before);
+            if (set == null) return false;
+            var ack = new byte[FeatureLen];
+            ack[0] = Frame;
+            if (!ReadFeature(set, ack) || !ack.AsSpan().StartsWith((ReadOnlySpan<byte>)[Frame, 0, ReplyAccepted, 10, 0]))
+                return false;
+            var after = Query();
+            return AcerEcLightingTimer.Reapply(after) is { } actual && actual.SequenceEqual(set);
+        }
+    }
+
     // ---- single-slot coalescing writer ----
     // A plain object, NOT System.Threading.Lock: the worker parks on Monitor.Wait/Pulse, which Lock does not
     // support (it would silently fall back to monitor-based locking on a converted reference — CS9216).

@@ -6,42 +6,8 @@ using static AcerHelper.Infrastructure.Vendors.Acer.AcerCol04Lighting;
 
 namespace AcerHelper.Infrastructure.Vendors.Acer;
 
-internal sealed class Col04Session
+internal sealed partial class Col04Session
 {
-    internal bool Faulted { get; private set; }
-
-    internal void Run(byte[][] reports, Action<byte[]> feature, Action<byte[]> exchange, Action<int> delay)
-    {
-        if (Faulted) throw new IOException("COL04 cleanup failed in a previous session.");
-        bool left = true, closed = false;
-        try
-        {
-            feature(OpenFeature());
-            delay(30);
-            left = false;
-            try
-            {
-                exchange(Enter());
-                foreach (var report in reports)
-                {
-                    delay(20);
-                    exchange(report);
-                }
-            }
-            finally
-            {
-                delay(20);
-                exchange(Leave());
-                left = true;
-            }
-        }
-        finally
-        {
-            try { feature(CloseFeature()); closed = true; }
-            finally { Faulted = !left || !closed; }
-        }
-    }
-
     [DllImport("hid.dll")]
     private static extern bool HidD_GetPreparsedData(SafeFileHandle handle, out IntPtr data);
     [DllImport("hid.dll")]
@@ -53,12 +19,12 @@ internal sealed class Col04Session
     [DllImport("hid.dll")]
     private static extern bool HidD_SetFeature(SafeFileHandle handle, byte[] data, int length);
 
-    internal static string? Find() => DeviceList.Local
+    internal static partial string? Find() => DeviceList.Local
         .GetHidDevices(AcerEcHidController.VID, AcerEcHidController.PID)
         .Select(d => d.DevicePath)
         .FirstOrDefault(p => p.Contains("&COL04#", StringComparison.OrdinalIgnoreCase));
 
-    internal void Send(byte[][] reports, Action prepare)
+    internal partial void Send(byte[][] reports, Action prepare)
     {
         if (Faulted) throw new IOException("COL04 disabled after cleanup failure.");
         foreach (var name in new[] { "OpenRGB", "AcerLightingService", "SignalRGB" })

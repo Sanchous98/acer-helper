@@ -31,7 +31,7 @@ public sealed partial class AcerDevice : GenericDevice
     }
 
     /// <summary>Per-OS: create the Acer transports and wire the proprietary ports. Windows talks WMI; Linux
-    /// uses hidraw for RGB and the EC envelope, and the mainline acer-wmi interfaces for everything else — the
+    /// uses hidraw for the EC envelope and COL04 lighting, and the mainline acer-wmi interfaces for everything else — the
     /// vendor handler's OWN platform-profile class node for the profile set (addressed by vendor token, never
     /// the legacy ACPI alias, which fans out to every handler and has no readable state) and its hwmon chip for
     /// fans and temperatures. Both come up from the module parameters the installer writes, so there is no
@@ -43,21 +43,13 @@ public sealed partial class AcerDevice : GenericDevice
     private static readonly ChoiceOption[] UsbLevels =
         [new("0", "level.off"), new("10", "10%"), new("20", "20%"), new("30", "30%")];
 
-    /// <summary>Assemble the RGB device from the ENE HID controller and adopt it if it has any zones. The
-    /// controller is the same brick on both OSes (same device + packets); only the keyboard-brightness
-    /// read-back differs (gaming WMI on Windows, none on Linux — it's a write-only HID device), so the
-    /// per-OS InitVendor passes that delegate in. Kept here so a change to the adopt/dispose handling is
-    /// made once.
-    ///
-    /// THE ZONES COME FROM THE MODEL, NOT FROM THE CONTROLLER'S PROBE: <c>EneHidController</c> builds them even
-    /// when the device does not answer (see its ctor), so this adopts the RGB surface of a machine that HAS a lit
-    /// keyboard even while that keyboard cannot be driven — a wedged controller must not remove the Lighting
-    /// section, only mark it (see <see cref="IRgbDevice.Reachable"/>). The else branch is therefore the model's
-    /// own "no RGB on this machine" case.</summary>
-    private void WireRgb(Func<int?>? readKeyboardBrightness, Action<byte>? fallbackBrightness = null)
+    /// <summary>The COL04 lighting controller when this backend drives lighting through the EC; disposed before
+    /// the EC/WMI transports so its worker stops before the handles it uses go away.</summary>
+    private RgbDevice? _col04;
+
+    public override void Dispose()
     {
-        var rgb = new EneHidController(_model.Zones, _model.Lightbar, readKeyboardBrightness, fallbackBrightness);
-        if (rgb.Zones.Count > 0) { var dev = new RgbDevice(rgb); Lighting = dev; Own(dev); }
-        else rgb.Dispose();
+        _col04?.Dispose();
+        base.Dispose();
     }
 }

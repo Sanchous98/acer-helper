@@ -28,7 +28,11 @@ internal sealed partial class AcerEcHidController
                 if (!IsAcerNode(Path.Combine(dir, "device/uevent"))) continue;
                 try
                 {
-                    _dev = File.Open($"/dev/{Path.GetFileName(dir)}", FileMode.Open, FileAccess.ReadWrite);
+                    // Shared: COL04 lighting and the Turbo-key reader open the same Acer hidraw node beside this
+                    // controller. File.Open's implicit FileShare.None made both fail with "used by another
+                    // process" (measured), while hidraw itself allows sharing.
+                    _dev = new FileStream($"/dev/{Path.GetFileName(dir)}", FileMode.Open, FileAccess.ReadWrite,
+                        FileShare.ReadWrite);
                     return true;
                 }
                 catch { /* no permission on this node — try the next match */ }
@@ -88,6 +92,7 @@ internal sealed partial class AcerEcHidController
             {
                 var set = 0xC0000000u | ((uint)send.Length << 16) | ('H' << 8) | 0x06;
                 if (Ioctl(_dev!.SafeFileHandle, set, send) < 0) { _dev?.Dispose(); _dev = null; return false; }
+                if (send[3] == 0x0A && send[4] == 0) Thread.Sleep(90);
                 var get = 0xC0000000u | ((uint)reply.Length << 16) | ('H' << 8) | 0x07;
                 if (IoctlGet(_dev.SafeFileHandle, get, reply) >= 0) return true;
             }

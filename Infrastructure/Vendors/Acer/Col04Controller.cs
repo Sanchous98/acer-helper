@@ -23,12 +23,12 @@ internal sealed class Col04Controller : IRgbController
     public string ProfileFollowKey => "acer.lightbarFollowsProfile";
     public IReadOnlyList<RgbZone> Zones { get; }
 
-    internal Col04Controller(AcerEcHidController ec, Func<int?> readLevel, Action<byte> setLevel)
+    internal Col04Controller(AcerEcHidController ec, Func<int?>? readLevel, Action<byte>? setLevel)
         : this(readLevel, (session, reports, level) =>
             ec.LightingTransaction(() => session.Send(reports, () =>
             {
                 if (level is not byte brightness) return;
-                setLevel(brightness);
+                setLevel?.Invoke(brightness);
                 // Disabled timers and non-table brightness levels cannot be
                 // replayed safely. They must not block a colour change.
                 if (brightness != 0 && !ec.SetLightingTimer())
@@ -43,7 +43,7 @@ internal sealed class Col04Controller : IRgbController
         catch { return false; }
     }
 
-    internal Col04Controller(Func<int?> readLevel, Action<Col04Session, byte[][], byte?> send, bool reachable)
+    internal Col04Controller(Func<int?>? readLevel, Action<Col04Session, byte[][], byte?> send, bool reachable)
     {
         _reachable = reachable;
         _send = (reports, level) => send(_session, reports, level);
