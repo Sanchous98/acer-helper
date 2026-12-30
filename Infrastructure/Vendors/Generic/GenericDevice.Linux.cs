@@ -39,15 +39,10 @@ public partial class GenericDevice
         // docs/nvidia-gpu-oc-linux.md.
         if (NvidiaGpu.TryCreate() is { } gpu) { GpuOverclock = gpu; Own(gpu); }
 
-        // AMD Curve Optimizer (CPU undervolt) over the SMU mailboxes — cross-vendor for the same reason the GPU
-        // offsets are on Windows: it depends on the CPU and on an already-loaded kernel driver, not on the laptop's
-        // vendor. Null unless this is a CPU whose mailbox layout is known AND the ryzen_smu driver is present,
-        // agrees about the part and leaves its smn node writable — which hides the section on every other machine
-        // (the common case, since the driver ships separately from the app). No install offer here, deliberately:
-        // the driver is a distribution package rather than a payload this app carries, so there is nothing to
-        // install, and what the app CAN grant — the node permissions — is part of the existing hardware-access
-        // install (Infrastructure/HardwareAccess.cs). See docs/curve-optimizer-linux.md.
-        if (RyzenCurveOptimizer.TryCreate() is { } co) { CurveOptimizer = co; Own(co); }
+        // The Linux AMD Curve Optimizer (CPU undervolt) transport is intentionally absent: the raw smn mailbox
+        // path can hang the machine at startup whenever any undervolt preset exists. The Windows transport is
+        // unchanged and this stays off until the cause is understood (see docs/curve-optimizer-linux.md).
+        // CurveOptimizer remains null here, which hides the Tuning section and makes every CO re-apply a no-op.
 
         // Blue-light: a CHAIN of adapters, each falling through to the next where its environment is not there —
         // X11 gamma ramp, then KWin's own night light by configuration, then GNOME's, then wlr-gamma-control. Null

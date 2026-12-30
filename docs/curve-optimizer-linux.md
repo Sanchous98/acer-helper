@@ -1,5 +1,11 @@
 # The CPU undervolt on Linux — the Curve Optimizer over the `smn` node
 
+> **Linux transport removed 2026-12-30.** The Linux CPU undervolt port is not built or wired: any stored
+> undervolt preset could hang the machine at startup through the raw `smn` mailbox path.
+> `RyzenCurveOptimizer.Linux.cs` was deleted and `GenericDevice.Linux.cs` leaves `CurveOptimizer` null, so the
+> Tuning CO section is hidden and no CPU CO write runs on Linux. Windows CO is unchanged. This file remains
+> as the protocol/measurement record for when the Linux path returns.
+
 The Linux port of the AMD Curve Optimizer axis (the `ICurveOptimizer` port, `Domain/Ports.cs`). It is the same
 feature the Windows backend drives through PawnIO — two CPU rails on one package, SMU-resident, volatile,
 re-applied per performance mode — and it presents the same CPU domains on both OSes, so
@@ -24,7 +30,7 @@ machine even at margin 0, while the two CPU rails are the ones validated below.
 | file | what it owns |
 |---|---|
 | `Infrastructure/Vendors/Generic/CurveOptimizerPolicy.cs` | everything above the transport: the mailboxes, the opcodes, the three encodings, the slot topology, the domains, the response-code mapping, the availability gate's decision, and the transaction as a sequence over two injected delegates |
-| `Infrastructure/Vendors/Generic/RyzenCurveOptimizer.Linux.cs` | I/O only: the node paths, the driver's identity reads, the write-permission probe, the byte-level `smn` payloads and `TryCreate` |
+| `Infrastructure/Vendors/Generic/RyzenCurveOptimizer.Linux.cs` | **Removed 2026-12-30** — I/O only (node paths, driver identity reads, write-permission probe, `smn` payloads and `TryCreate`); restore only after the startup hang is fixed |
 | `Infrastructure/Vendors/Generic/RyzenCurveOptimizer.Windows.cs` | the same policy over PawnIO: the module blob, the register ioctls, the PCI access mutex |
 | `Infrastructure/Vendors/Generic/GenericDevice.Linux.cs` | the one wiring line, in the shape the Windows `InitPlatform` uses |
 | `tests/AcerHelper.Tests/CurveOptimizerPolicyTests.cs` | the sequence's order, the encodings, the refusals, the read-back asymmetry, the gate, the interlock |
