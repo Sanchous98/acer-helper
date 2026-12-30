@@ -83,6 +83,16 @@ internal static class AcerCol04Lighting
         return [Select(0x80FE), Value(percent), Command(), Value(0xC2)];
     }
 
+    /// <summary>Write the brightness register WITHOUT applying it. Measured on the AN18-61: the C2
+    /// apply always restores the default Wave (active mode reads C5 even with 8490=DA), so a static
+    /// paint or effect change that uses C2 visibly flashes the default effect first. The following
+    /// DA (or animation) apply uses the newly written level itself.</summary>
+    internal static byte[][] KeyboardBrightnessValue(byte percent)
+    {
+        ArgumentOutOfRangeException.ThrowIfGreaterThan(percent, (byte)100);
+        return [Select(0x80FE), Value(percent)];
+    }
+
     internal static byte[][] KeyboardPower(bool on) => [Command(), Value(on ? (byte)0xC1 : (byte)0xC0)];
 
     // Volatile resume mode. A command to 80E0 alone does not update 8490.
@@ -104,14 +114,13 @@ internal static class AcerCol04Lighting
     internal static byte[][] SaveStaticMode()
         => [Select((ushort)Field.SavedMode), Value(0xDA)];
 
-    /// <summary>A static paint with brightness, in the safe order: saved mode first, then the
-    /// brightness apply (C2), then the colour block with the explicit DA apply. C2 reads 8490 and
-    /// repaints that mode, so leaving 8490 on the previous effect/boot wave made every change flash
-    /// the old effect before the new colours landed.</summary>
+    /// <summary>A static paint in one apply: saved mode, brightness register, colour block, then the
+    /// explicit DA. No C2 — C2 always restores active C5 (the default Wave) even with 8490=DA, which
+    /// made every brightness or colour change flash the default effect before DA landed.</summary>
     internal static byte[][] StaticPaint(byte level, ReadOnlySpan<AccentColor> zones)
     {
         ArgumentOutOfRangeException.ThrowIfGreaterThan(level, (byte)100);
-        return [.. SaveStaticMode(), .. KeyboardBrightness(level), .. Keyboard(zones)];
+        return [.. SaveStaticMode(), .. KeyboardBrightnessValue(level), .. Keyboard(zones)];
     }
 
     internal static byte[][] Animate(Animation animation, byte speed, Direction direction = Direction.Right,

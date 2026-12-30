@@ -48,9 +48,10 @@ public class AcerCol04LightingTests
     {
         CheckFrames(StaticPaint(100, [Green, Green, Green, Green]),
             "008490", "01DA",
-            "0080FE", "0164", "0080E0", "01C2",
+            "0080FE", "0164",
             "0080F2", "030C00FF0000FF0000FF0000FF00", "0080E0", "01DA");
         Assert.Throws<ArgumentOutOfRangeException>(() => StaticPaint(101, [Green, Green, Green, Green]));
+        Assert.Throws<ArgumentOutOfRangeException>(() => KeyboardBrightnessValue(101));
     }
 
     [Fact]

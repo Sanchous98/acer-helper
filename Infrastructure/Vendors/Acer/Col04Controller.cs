@@ -78,7 +78,7 @@ internal sealed class Col04Controller : IRgbController
             }
             _speed = Math.Clamp(speed, (byte)1, (byte)9);
             _direction = direction == 2 ? Direction.Left : Direction.Right;
-            return Queue(new(Target.Keys, [.. KeyboardBrightness(level),
+            return Queue(new(Target.Keys, [.. KeyboardBrightnessValue(level),
                 .. Animate(AnimationFor(effect.ModeByte), _speed, _direction, remember: true)], level));
         }
     }

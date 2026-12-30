@@ -26,7 +26,7 @@ public class Col04SessionTests
         Assert.True(keys.ApplyEffect(keys.Effects[3], 50, 9, 2, default));
         Assert.True(sent.TryTake(out var wave, 2000));
         Assert.Equal((byte)50, wave.Level);
-        Assert.Equal(KeyboardBrightness(50).Concat(Animate(Animation.Wave, 9, Direction.Left, true)).ToArray(), wave.Reports);
+        Assert.Equal(KeyboardBrightnessValue(50).Concat(Animate(Animation.Wave, 9, Direction.Left, true)).ToArray(), wave.Reports);
         var bar = rgb.Zones[1];
         Assert.True(bar.Effects[1].HasColor);
         Assert.True(bar.ApplyEffect(bar.Effects[1], 25, 4, 1, colors[0]));
