@@ -116,6 +116,8 @@ bytes are meaningful only with their associated parameter writes.
 | Select static colour | `00 80 F2` → `03 0C` + four RGB triples → apply `DA` | Four independent zones, left to right. Returns from animated effects to static. |
 | EC colour refresh | Same block → apply `C2` | Four independent colours; blue/green verified with the monitor. Can restore cached mode, so not equivalent to `DA`. |
 | Brightness | `00 80 FE` → `01 level` → apply `C2` | Decimal 0–100; 25 dim, 100 bright. EC level table: 0, 25, 50, 75, 100. |
+
+A static paint sends the saved-mode write (`8490=DA`) **before** the brightness apply. `C2` restores the mode saved in `8490`, so sending brightness first left `8490` on the previous effect (or the boot `CF` wave, `C5`) and every static change visibly passed through that effect before the colour block and `DA` landed. The codec's `StaticPaint` owns that order.
 | Off / on | apply `C0` / `C1` | Off, then on **white**. Repaint the zones after `C1`. |
 | Initialisation | EC `DDFE` appends `CF` after colour refresh | `CF` alone launched the default rainbow. It did not recover stalled HID. Excluded from the codec. |
 

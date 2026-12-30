@@ -18,7 +18,7 @@ public class Col04SessionTests
         for (int i = 0; i < 4; i++) Assert.True(keys.ApplySubZone(i, 75, colors[i]));
         Assert.True(sent.TryTake(out var first, 2000));
         Assert.Equal((byte)75, first.Level);
-        Assert.Equal(KeyboardBrightness(75).Concat(RememberStatic(colors)).ToArray(), first.Reports);
+        Assert.Equal(StaticPaint(75, colors), first.Reports);
         Assert.True(keys.ApplySubZone(3, 75, colors[3]));
         Assert.True(sent.TryTake(out var repeated, 2000));
         Assert.Null(repeated.Level);

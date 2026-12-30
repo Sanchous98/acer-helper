@@ -95,7 +95,24 @@ internal static class AcerCol04Lighting
     }
 
     internal static byte[][] RememberStatic(ReadOnlySpan<AccentColor> zones)
-        => [Select((ushort)Field.SavedMode), Value(0xDA), .. Keyboard(zones)];
+        => [.. SaveStaticMode(), .. Keyboard(zones)];
+
+    // The saved-mode write on its own. Static() sends this BEFORE KeyboardBrightness(level): the
+    // brightness step applies C2, and C2 restores the mode read from 8490 — leaving it at the
+    // previous effect (or the boot-time C5 wave) is what made every change pass visibly through
+    // that effect before the new static colours landed.
+    internal static byte[][] SaveStaticMode()
+        => [Select((ushort)Field.SavedMode), Value(0xDA)];
+
+    /// <summary>A static paint with brightness, in the safe order: saved mode first, then the
+    /// brightness apply (C2), then the colour block with the explicit DA apply. C2 reads 8490 and
+    /// repaints that mode, so leaving 8490 on the previous effect/boot wave made every change flash
+    /// the old effect before the new colours landed.</summary>
+    internal static byte[][] StaticPaint(byte level, ReadOnlySpan<AccentColor> zones)
+    {
+        ArgumentOutOfRangeException.ThrowIfGreaterThan(level, (byte)100);
+        return [.. SaveStaticMode(), .. KeyboardBrightness(level), .. Keyboard(zones)];
+    }
 
     internal static byte[][] Animate(Animation animation, byte speed, Direction direction = Direction.Right,
         bool remember = false)

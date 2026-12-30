@@ -98,7 +98,7 @@ internal sealed class Col04Controller : IRgbController
     }
 
     private bool Static(byte level) =>
-        Queue(new(Target.Keys, [.. KeyboardBrightness(level), .. RememberStatic(_colors)], level));
+        Queue(new(Target.Keys, StaticPaint(level, _colors), level));
 
     private bool Bar(RgbModeInfo mode, byte level, byte speed, byte direction, AccentColor color)
     {
