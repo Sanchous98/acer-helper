@@ -1,5 +1,10 @@
 function isAcer(w) {
     if (!w) return false;
+    // Only the flyout's own toplevel. KWin also fires windowAdded / frameGeometryChanged for
+    // transient windows (ComboBox dropdowns, menus, dialogs), and an xdg_popup inherits the
+    // client's resourceClass ("AcerHelper"). Moving those to the corner is what dragged every
+    // dropdown to the bottom-right of the screen; normalWindow also excludes dialogs.
+    if (w.transient === true || w.normalWindow !== true) return false;
     var s = (w.resourceClass || "") + " " + (w.resourceName || "") + " " + (w.caption || "");
     return s.indexOf("AcerHelper") >= 0 || s.indexOf("Acer Nitro") >= 0;
 }

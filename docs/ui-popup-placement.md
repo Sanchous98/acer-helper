@@ -126,6 +126,16 @@ Verified: by that API evidence and by the source guard in the suite
 (`PopupPlacementTests.TheDropDownIsTheWidthOfItsBox`). NOT yet observed on screen — the session was locked while
 this was written, and the running instance is being measured by the coordinator.
 
+## Native Wayland (KDE): the placement script must ignore popups
+
+On native Wayland the flyout is positioned by the KWin script `acer-helper-position` rather than by
+`MainWindow.Reanchor`. KWin fires `windowAdded` / `frameGeometryChanged` for transient windows too, and an
+`xdg_popup` (every ComboBox drop-down) inherits the client's `resourceClass` (`AcerHelper`). The script used
+to move **every** matching window to the bottom-right corner, so every drop-down list opened at the corner of
+the screen instead of under its field. `isAcer()` now requires `w.transient !== true` and
+`w.normalWindow === true`, restricting the script to the flyout's own toplevel; dialogs and popups are left to
+their own placement. The installed script is refreshed and reloaded by `KdePlacement.Install()` on startup.
+
 ## The flyout's own corner: which space the working area is in
 
 `MainWindow.Reanchor` used to carry the same kind of assumption this file is about, one level up. It multiplied

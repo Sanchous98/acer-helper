@@ -303,4 +303,16 @@ public class PopupPlacementTests
     [InlineData("{Binding Bounds.Width, RelativeSource={RelativeSource TemplatedParent}}")]
     public void TheDropDownIsTheWidthOfItsBox(string required)
         => Assert.Contains(required, Source("UI/App.axaml"), StringComparison.Ordinal);
+
+    /// <summary>THE KWin POSITION SCRIPT MUST TOUCH ONLY THE FLYOUT. KWin also emits windowAdded and
+    /// frameGeometryChanged for transient windows (ComboBox dropdowns, menus, dialogs), and an xdg_popup
+    /// inherits the client's resourceClass; moving every matching window to the corner is what put every
+    /// dropped-down list at the bottom-right of the screen on native Wayland.</summary>
+    [Fact]
+    public void TheKwinPlacementScriptIgnoresTransientAndPopupWindows()
+    {
+        var source = Source("packaging/kwin/acer-helper-position/code/main.js");
+        Assert.Contains("w.transient === true", source, StringComparison.Ordinal);
+        Assert.Contains("w.normalWindow !== true", source, StringComparison.Ordinal);
+    }
 }
