@@ -117,11 +117,16 @@ bytes are meaningful only with their associated parameter writes.
 | EC colour refresh | Same block → apply `C2` | Four independent colours; blue/green verified with the monitor. Can restore cached mode, so not equivalent to `DA`. |
 | Brightness | `00 80 FE` → `01 level` → apply `C2` | Decimal 0–100; 25 dim, 100 bright. EC level table: 0, 25, 50, 75, 100. |
 
+The EC timer rearm (COL01 feature `000A` apply, sent from the COL04 worker's `prepare` step) writes the lighting
+settings frame; measured on the AN-61 that write resets the receiver's active mode to `C5` (the default Wave)
+while the following COL04 frames are still in flight — the visible default-effect flash on every colour, effect
+or brightness change. Linux therefore passes `rearmTimer: false`. The cells below refer to lighting itself, not
+this COL01 settings path.
+
 A static paint writes the saved-mode register (`8490=DA`), the brightness register (`80FE`), the colour block and a
-single `DA` apply — **no `C2`**. Measured on the AN-61: `C2` restores the default Wave every time (after `C2`
-alone `80E1` reads `C5` while `8490` stays `DA`), so any brightness or effect change that went through
-`KeyboardBrightness`'s `C2` visibly flashed the default effect before the target landed. The final `DA` (or
-animation) apply uses the newly written brightness level itself. The codec's `StaticPaint` owns that order.
+single `DA` apply — **no `C2`**. Measured on the AN-61: `C2` also restores the default Wave every time (after
+`C2` alone `80E1` reads `C5` while `8490` stays `DA`). The final `DA` (or animation) apply uses the newly written
+brightness level itself. The codec's `StaticPaint` owns that order.
 | Off / on | apply `C0` / `C1` | Off, then on **white**. Repaint the zones after `C1`. |
 | Initialisation | EC `DDFE` appends `CF` after colour refresh | `CF` alone launched the default rainbow. It did not recover stalled HID. Excluded from the codec. |
 

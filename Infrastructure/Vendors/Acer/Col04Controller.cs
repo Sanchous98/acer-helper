@@ -23,12 +23,17 @@ internal sealed class Col04Controller : IRgbController
     public string ProfileFollowKey => "acer.lightbarFollowsProfile";
     public IReadOnlyList<RgbZone> Zones { get; }
 
-    internal Col04Controller(AcerEcHidController ec, Func<int?>? readLevel, Action<byte>? setLevel)
+    internal Col04Controller(AcerEcHidController ec, Func<int?>? readLevel, Action<byte>? setLevel,
+        bool rearmTimer = true)
         : this(readLevel, (session, reports, level) =>
             ec.LightingTransaction(() => session.Send(reports, () =>
             {
                 if (level is not byte brightness) return;
                 setLevel?.Invoke(brightness);
+                // Rearming through COL01 writes the lighting settings frame; measured on the AN18-61
+                // that write resets the receiver's active mode to C5 (the default Wave) before the
+                // COL04 frames land. Linux passes rearmTimer:false to avoid that flash.
+                if (!rearmTimer) return;
                 // Disabled timers and non-table brightness levels cannot be
                 // replayed safely. They must not block a colour change.
                 if (brightness != 0 && !ec.SetLightingTimer())

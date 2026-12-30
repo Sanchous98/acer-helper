@@ -144,7 +144,7 @@ public sealed partial class AcerDevice
         var nitro = string.Equals(product, "Nitro AN18-61", StringComparison.OrdinalIgnoreCase);
         if (nitro && _ec != null && _model.Zones == 4 && _model.Lightbar && HasCol04Firmware())
         {
-            var rgb = new RgbDevice(new Col04Controller(_ec, readLevel: null, setLevel: null));
+            var rgb = new RgbDevice(new Col04Controller(_ec, readLevel: null, setLevel: null, rearmTimer: false));
             Lighting = rgb;
             _col04 = rgb;
         }
