@@ -44,7 +44,7 @@ ARG GIT_SHA=not recorded
 # part of the image to install, so it lives in one stage instead of being repeated per builder: a second .NET
 # builder (or a change to one) inherits the toolchain rather than reinstalling it, and a change to the app
 # sources cannot invalidate this layer.
-FROM mcr.microsoft.com/dotnet/sdk:10.0.301-noble AS dotnet-base
+FROM mcr.microsoft.com/dotnet/sdk:10.0.405-noble AS dotnet-base
 
 # The SDK tag pins the SDK, and the SDK pins the AOT compiler: Microsoft.DotNet.ILCompiler is referenced
 # implicitly (the SDK's KnownILCompilerPack), so nothing in AcerHelper.csproj names a compiler version and
