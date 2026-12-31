@@ -218,7 +218,7 @@
          hand-wired at each site). Every registration uses a FACTORY delegate, never the `<TService, TImpl>` type
          pair: the type pair makes the container reflect over a constructor, and this app is Native AOT on both
          TFMs (README), so a delegate registration is the shape that survives the AOT/trim analysis. -->
-    <PackageReference Include="Microsoft.Extensions.DependencyInjection" Version="11.0.0" />
+    <PackageReference Include="Microsoft.Extensions.DependencyInjection" Version="11.0.1" />
   </ItemGroup>
 
   <ItemGroup Condition="'$(TargetFramework)' != 'net10.0-windows'">
