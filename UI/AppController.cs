@@ -24,16 +24,8 @@ internal sealed class AppController
     // to both, so a UI pick and the sweep's forced profile are the same operation — and the lighting announcement
     // is part of it, which is what closes the double palette flash.
     private readonly SwitchProfile _switchProfile;
-    // The moved Curve-Optimizer edit use case (Application/Undervolt.cs): the controller depends on the ACTION,
-    // not on the service's SetCoValues, which no longer exists. Owned through the constructor because the edit
-    // also needs the tuning gate — see ApplyUndervolt.
-    private readonly ApplyUndervolt _applyUndervolt;
-    // The rest of the applied-edit family, injected the same way (Application/*.cs). Each owns its target through
-    // its own constructor; the controller only names the ACTION, which is the whole point of moving them off the
-    // service. They are handed to the view-models as the section delegates below.
-    private readonly ApplyGpuOffsets _applyGpuOffsets;
-    private readonly ApplyGpuPower _applyGpuPower;
-    private readonly ApplyCpuPowerOverlay _applyCpuPower;
+    // This binding follows the visible panel, not the latest background poll.
+    private TuningEdits _tuning = null!;
     private readonly ApplyFanCurve _applyFanCurve;
     private readonly ApplyFanSelection _applyFanSelection;
     private readonly ApplyDeclaredSetting _applyDeclaredSetting;
@@ -109,8 +101,6 @@ internal sealed class AppController
 
     public AppController(IClassicDesktopStyleApplicationLifetime desktop, LaptopService svc, bool startMinimized,
         SwitchProfile switchProfile, LightingCoordinator lightingCoordinator,
-        ApplyUndervolt applyUndervolt, ApplyGpuOffsets applyGpuOffsets, ApplyGpuPower applyGpuPower,
-        ApplyCpuPowerOverlay applyCpuPower,
         ApplyFanCurve applyFanCurve, ApplyFanSelection applyFanSelection, ApplyDeclaredSetting applyDeclaredSetting,
         AppActions actions, AppQueries queries, ReapplySettings reapply)
     {
@@ -118,10 +108,6 @@ internal sealed class AppController
         _svc = svc;
         _switchProfile = switchProfile;
         _lightingCoord = lightingCoordinator;
-        _applyUndervolt = applyUndervolt;
-        _applyGpuOffsets = applyGpuOffsets;
-        _applyGpuPower = applyGpuPower;
-        _applyCpuPower = applyCpuPower;
         _applyFanCurve = applyFanCurve;
         _applyFanSelection = applyFanSelection;
         _applyDeclaredSetting = applyDeclaredSetting;
@@ -177,6 +163,7 @@ internal sealed class AppController
         // Prime exists to keep separate from AdoptFromInput (docs/state-and-events.md).
         _lighting?.Prime();
         _lastModeKey = _svc.CurrentModeKey(cur0);   // VMs already seeded with this mode's presets; don't re-trigger
+        _tuning = _svc.TuningForMode(_lastModeKey);
         _lastProfileId = cur0?.Id ?? "";
         _cpuPrimed = false;                         // the fresh CPU-power row holds a placeholder — prime it
 
@@ -420,6 +407,7 @@ internal sealed class AppController
         _vm.Battery?.Prime();                     // ...and so do the battery section's three charging rows
         _lighting?.Prime();                       // ...and so does the backlight slider
         _lastModeKey = _svc.CurrentModeKey(cur);  // freshly seeded VMs; don't let Refresh re-trigger a mode reload
+        _tuning = _svc.TuningForMode(_lastModeKey);
         _lastProfileId = cur?.Id ?? "";
         _cpuPrimed = false;                       // ...and the rebuilt CPU-power row holds a placeholder again
         _lightingCoord.ApplyFollowLighting(_svc.FlashColorOf(cur));
@@ -773,9 +761,10 @@ internal sealed class AppController
     // the view-model, so a drag produces ONE apply — this hand-off is not a queue.
     private void SetGpuOc(int core, int mem)
     {
+        var edit = _tuning.Offsets;
         _ = Task.Run(() =>
         {
-            try { _applyGpuOffsets.Run(new GpuAxisState(core, mem)); }
+            try { edit.Run(new GpuAxisState(core, mem)); }
             catch (PortWriteFailedException ex) { PostError(() => Loc.T("oc.gpu_overclock_failed") + Err(ex.Reason)); }
         });
     }
@@ -787,9 +776,10 @@ internal sealed class AppController
     // (capability, no message); a PRESENT port's refusal is a PortWriteFailedException, caught on the pool.
     private void SetGpuPower(GpuPowerLevel? level)
     {
+        var edit = _tuning.GpuPower;
         _ = Task.Run(() =>
         {
-            try { _applyGpuPower.Run(level); }
+            try { edit.Run(level); }
             catch (PortWriteFailedException ex) { PostError(() => Loc.T("oc.gpu_power_failed") + Err(ex.Reason)); }
         });
     }
@@ -800,9 +790,10 @@ internal sealed class AppController
     // caught on the pool and posted back.
     private void SetCpuPower(string id)
     {
+        var edit = _tuning.CpuPower;
         _ = Task.Run(() =>
         {
-            try { _applyCpuPower.Run(id); }
+            try { edit.Run(id); }
             catch (PortWriteFailedException ex) { PostError(() => Loc.T("oc.power_mode_failed") + Err(ex.Reason)); }
         });
     }
@@ -815,11 +806,13 @@ internal sealed class AppController
     // caught here, before the post, so nothing escapes the pool task.
     private void SetCo(int[] counts)
     {
+        var edit = _tuning.Undervolt;
+        var snapshot = counts.ToArray();
         _ = Task.Run(() =>
         {
             bool ok;
             string? reason = null;
-            try { ok = _applyUndervolt.Run(counts).ok; }
+            try { ok = edit.Run(snapshot).ok; }
             catch (PortWriteFailedException ex) { ok = false; reason = ex.Reason; }
             if (!ok) PostError(() => Loc.T("uv.failed") + Err(reason));
         });
@@ -915,7 +908,7 @@ internal sealed class AppController
         SensorSnapshot Sensors, string? Status, bool TurboToggles,
         bool ModeChanged, FanAxisState? Fan, GpuAxisState? Gpu, string? CpuId, int[]? Co,
         bool ProfileChanged, bool CpuPrimed, AccentColor? Flash,
-        ILightZoneMode? Lights);
+        ILightZoneMode? Lights, string ModeKey);
 
     // Kick a refresh. All hardware I/O runs on a pool thread (BackgroundPass) so a stalled EC/WMI read can never
     // freeze the UI; the VM/tray updates are posted back to the UI thread (UiPass). Single-flight: if a pass is
@@ -1061,7 +1054,7 @@ internal sealed class AppController
             var baseP = _queries.BaseProfile.Run(current);
 
             var t = new Tick(current, selectable, baseP, sensors, status, turbo,
-                             modeChanged, fan, gpu, cpu, co, profileChanged, cpuPrimed, flash, lights);
+                             modeChanged, fan, gpu, cpu, co, profileChanged, cpuPrimed, flash, lights, modeKey);
             // Posted at Normal, ABOVE the render priority (Default is below it on some backends): the reflected
             // values are applied before the next paint, so a continuously-rendering window cannot keep a stale
             // reading on screen behind a backlog of render jobs.
@@ -1090,6 +1083,7 @@ internal sealed class AppController
     {
         if (t.ModeChanged)
         {
+            _tuning = _svc.TuningForMode(t.ModeKey);
             if (t.Fan is { } fan) _vm.ReloadFans(fan);
             if (t.Gpu is { } gpu) _vm.ReloadGpuOc(gpu);
             if (t.Co is { } co) _vm.ReloadCo(co);

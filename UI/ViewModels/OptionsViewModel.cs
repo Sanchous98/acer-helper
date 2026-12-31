@@ -1,4 +1,5 @@
 using System.Collections.ObjectModel;
+using AcerHelper.Application;
 using AcerHelper.Domain;
 using AcerHelper.Localization;
 using AcerHelper.Infrastructure.Composition;

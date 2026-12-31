@@ -144,6 +144,24 @@ public class LaptopServiceCoClampTests
     }
 
     [Fact]
+    public void QueuedEditsBelongToTheDisplayedPresetEvenAfterSwitch()
+    {
+        var co = new FakeCurveOptimizer();
+        var f = Setup(co);
+        var edits = f.Service.TuningForMode("balanced");
+        f.Pp!.CurrentProfile = TestProfiles.Performance;
+        edits.Undervolt.Run([-12]);
+        edits.CpuPower.Run("balanced-overlay");
+        edits.Offsets.Run(new(20, 50));
+        var settings = f.Store.Settings;
+        Assert.Equal(-12, settings.CoPresets["balanced"].AllCore);
+        Assert.Equal(20, settings.GpuOcPresets["balanced"].Core);
+        Assert.Equal("balanced-overlay", settings.CpuPowerModes["balanced"]);
+        Assert.False(settings.CoPresets.ContainsKey("performance"));
+        Assert.Empty(co.SetCalls);
+    }
+
+    [Fact]
     public void SetCo_IsPerMode()
     {
         var co = new FakeCurveOptimizer();

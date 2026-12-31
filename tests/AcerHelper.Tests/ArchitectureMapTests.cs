@@ -30,6 +30,40 @@ namespace AcerHelper.Tests;
 /// </summary>
 public class ArchitectureMapTests
 {
+    [Theory]
+    [InlineData("Domain")]
+    [InlineData("Application")]
+    public void CompiledContractsDoNotExposeHigherLayers(string layer)
+    {
+        const System.Reflection.BindingFlags flags = System.Reflection.BindingFlags.DeclaredOnly |
+            System.Reflection.BindingFlags.Public | System.Reflection.BindingFlags.NonPublic |
+            System.Reflection.BindingFlags.Instance | System.Reflection.BindingFlags.Static;
+        var assembly = typeof(AcerHelper.Domain.PerformanceProfile).Assembly;
+        var violations = new List<string>();
+        foreach (var type in assembly.GetTypes().Where(t => t.Namespace == $"AcerHelper.{layer}" ||
+                     t.Namespace?.StartsWith($"AcerHelper.{layer}.", StringComparison.Ordinal) == true))
+        {
+            void Check(Type dependency)
+            {
+                if (dependency.IsGenericParameter) return;
+                if (dependency.HasElementType) { Check(dependency.GetElementType()!); return; }
+                foreach (var arg in dependency.GetGenericArguments()) Check(arg);
+                if (dependency.Assembly != assembly) return;
+                var target = dependency.Namespace?.Split('.').ElementAtOrDefault(1);
+                if (target != layer && target is not ("Domain" or "Localization"))
+                    violations.Add($"{type.FullName} -> {dependency.FullName}");
+            }
+
+            if (type.BaseType != null) Check(type.BaseType);
+            foreach (var contract in type.GetInterfaces()) Check(contract);
+            foreach (var field in type.GetFields(flags)) Check(field.FieldType);
+            foreach (var method in type.GetMethods(flags)) Check(method.ReturnType);
+            foreach (var method in type.GetMethods(flags).Cast<System.Reflection.MethodBase>().Concat(type.GetConstructors(flags)))
+                foreach (var parameter in method.GetParameters()) Check(parameter.ParameterType);
+        }
+        Assert.Empty(violations);
+    }
+
     /// <summary>The repository root, taken from the COMPILER's path rather than the current directory: the test
     /// host runs with its working directory set to the output folder, where a relative path would find either
     /// nothing or a stale copy of the tree.</summary>

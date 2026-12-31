@@ -40,6 +40,7 @@ public class Device : IDisposable
     public string? StatusMessage { get; set; }
 
     public IPowerProfiles?      PowerProfiles      { get; set; }
+    internal Action<PerformanceProfile>? PrepareProfileIndicator { get; set; }
     public IFanControl?         FanControl         { get; set; }
     public IGpuMux?             GpuMux             { get; set; }
     public ISensors?            Sensors            { get; set; }

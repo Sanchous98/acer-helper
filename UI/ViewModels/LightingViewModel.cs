@@ -164,7 +164,8 @@ public sealed partial class LightingViewModel : ObservableObject
         var panel = new LightViewModel(zone.Name, zone.Effects, zone.SubZones,
             (e, c, b, s, d) => zone.ApplyEffect(e, b, s, d, c),
             zone.HasSubZones ? (i, b, c) => zone.ApplySubZone(i, b, c) : null,
-            state, s => Store(zone.Name, s), zone.ReadBrightness, _post, _clock);
+            state, s => Store(zone.Name, s), zone.ReadBrightness, _post, _clock,
+            (level, colors) => zone.ApplyColors(level, colors));
         Panels.Add(panel);
     }
 
@@ -278,6 +279,7 @@ public sealed partial class LightViewModel : ObservableObject
     private readonly IReadOnlyList<RgbModeInfo> _effects;
     private readonly Action<RgbModeInfo, AccentColor, byte, byte, byte> _applyAll;   // (effect, colour, brightness, speed, direction)
     private readonly Action<int, byte, AccentColor>? _applyZone;
+    private readonly Action<byte, AccentColor[]>? _applyColors;
     private readonly Func<int?>? _readBrightness;
     private readonly Action<Action> _post;   // UI-thread marshaller for an adopted read (see the ctor)
     // WHEN the app last drove a profile flash (<see cref="NoteProfileFlash"/>), or null when no flash is in play.
@@ -313,6 +315,7 @@ public sealed partial class LightViewModel : ObservableObject
     private bool _loading;
     private readonly object _readGate = new();   // guards the off-thread brightness read coalescing
     private bool _reading, _readPending;
+    private long _bindingVersion;
 
     /// <summary>The zone's stable identity (e.g. "Keyboard"/"Lightbar") — used as the settings key and for
     /// panel matching, so it stays English. Bind the tab header to <see cref="DisplayName"/> instead.</summary>
@@ -359,12 +362,14 @@ public sealed partial class LightViewModel : ObservableObject
     public LightViewModel(string title, IReadOnlyList<RgbModeInfo> effects, int zones,
                           Action<RgbModeInfo, AccentColor, byte, byte, byte> applyAll, Action<int, byte, AccentColor>? applyZone,
                           LightZoneState state, Action<LightZoneState> store, Func<int?>? readBrightness = null,
-                          Action<Action>? post = null, Func<DateTime>? clock = null)
+                          Action<Action>? post = null, Func<DateTime>? clock = null,
+                          Action<byte, AccentColor[]>? applyColors = null)
     {
         Title = title;
         _effects = effects;
         _applyAll = applyAll;
         _applyZone = applyZone;
+        _applyColors = applyColors;
         _readBrightness = readBrightness;
         _post = post ?? (a => Dispatcher.UIThread.Post(a));
         _clock = clock ?? (static () => DateTime.UtcNow);
@@ -445,8 +450,10 @@ public sealed partial class LightViewModel : ObservableObject
         // The read is a WMI/ACPI call (tens of ms, serialized behind the global WMI lock) — never on the UI
         // thread or fast key input stutters. Off-thread + self-coalescing: at most one read in flight, with a
         // single pending re-read, so a burst of presses tracks the latest value without queuing up.
+        long version;
         lock (_readGate)
         {
+            version = _bindingVersion;
             if (_reading) { _readPending = true; return; }
             _reading = true;
             _lastAdoptReadAt = _clock();
@@ -457,11 +464,16 @@ public sealed partial class LightViewModel : ObservableObject
             {
                 int? b;
                 try { b = read.Invoke(); } catch { b = null; }
-                if (b is { } v) _post(() => AdoptBrightness(v));
+                var readVersion = version;
+                if (b is { } v) _post(() =>
+                {
+                    if (readVersion == Volatile.Read(ref _bindingVersion)) AdoptBrightness(v);
+                });
                 lock (_readGate)
                 {
                     if (!_readPending) { _reading = false; return; }
                     _readPending = false;   // do one more pass to catch the latest
+                    version = _bindingVersion;
                 }
                 // THE RE-READ WAITS OUT THE INTERVAL: the read is a device transaction behind the global
                 // lock, and the event that asks for it fires on every keystroke, so a typing burst must not
@@ -510,12 +522,17 @@ public sealed partial class LightViewModel : ObservableObject
     /// written into the stored object the panel was holding. Nothing else about the rule moved.</summary>
     public void Rebind(LightZoneState state)
     {
+        lock (_readGate)
+        {
+            _bindingVersion++;
+            _readPending = false;
+        }
         // A mode change SUPERSEDES any edit in flight: stop the panel's debounce so the superseded edit cannot
         // tick later and save its stale capture over the target mode's state we are about to adopt. (A Repaint
         // of the SAME mode deliberately does NOT come here — see Repaint — because there the pending edit is the
         // intent we must keep.)
         _debounce.Stop();
-        if (!state.Configured)
+        if (!state.Configured && ModeAxisTable.Policy(ModeAxis.Lights) == EmptyAxisPolicy.InheritPrevious)
         {
             state = Captured(configured: true);
             _store(state);
@@ -658,12 +675,18 @@ public sealed partial class LightViewModel : ObservableObject
     {
         byte b = (byte)Brightness, s = (byte)Speed, d = (byte)(ReverseDirection ? 2 : 1);
         if (ShowZones && _applyZone != null && !AllZonesSameColor())
-            // Genuinely-multicolour: one STATIC report per zone (unavoidable).
+        {
+            if (_applyColors != null)
+            {
+                _applyColors(b, Zones.Select(z => new AccentColor(z.Color.R, z.Color.G, z.Color.B)).ToArray());
+                return;
+            }
             for (var i = 0; i < Zones.Count; i++)
             {
                 var c = Zones[i].Color;
                 _applyZone(i, b, new AccentColor(c.R, c.G, c.B));
             }
+        }
         else
             // Single colour (or a non-zone effect): ONE all-zones report. For a uniform multi-zone keyboard this
             // replaces the 4 per-zone writes — which is what "half green / half orange" was (some per-zone reports

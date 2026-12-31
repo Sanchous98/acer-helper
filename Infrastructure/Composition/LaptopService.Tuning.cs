@@ -12,7 +12,32 @@ public sealed partial class LaptopService
 
     /// <summary>The stored GPU-OC preset for the current mode, created on first write (user is configuring it).
     /// Caller holds _state.</summary>
-    private GpuOcPreset StoredGpuOc() => GetOrAdd(Settings.GpuOcPresets, CurrentModeKey());
+    private GpuOcPreset StoredGpuOc(string? key = null) => GetOrAdd(Settings.GpuOcPresets, key ?? CurrentModeKey());
+
+    // Bind before handing a command to a background worker. The edit belongs
+    // to the visible preset even when another mode has since taken over.
+    internal TuningEdits TuningForMode(string key)
+    {
+        var target = new ModeTuning(this, key);
+        return new(new(target), new(target), new(target), new(target));
+    }
+
+    private sealed class ModeTuning(LaptopService owner, string key) :
+        IGpuOffsetsTarget, IGpuPowerTarget, ICpuPowerOverlayTarget, IUndervoltTarget
+    {
+        private bool Active => owner.CurrentModeKey() == key;
+        bool IGpuOffsetsTarget.HasPort => ((IGpuOffsetsTarget)owner).HasPort;
+        bool IGpuPowerTarget.HasPort => ((IGpuPowerTarget)owner).HasPort;
+        bool ICpuPowerOverlayTarget.HasPort => ((ICpuPowerOverlayTarget)owner).HasPort;
+        public void Store(GpuAxisState state) => owner.StoreOffsets(key, state);
+        public void Store(GpuPowerLevel? level) => owner.StoreGpuPower(key, level);
+        public void Store(string id) => owner.StoreCpuPower(key, id);
+        public IReadOnlyList<int>? Store(IReadOnlyList<int> counts) => owner.StoreOffsets(key, counts);
+        public void Apply(GpuAxisState state) { if (Active) ((IGpuOffsetsTarget)owner).Apply(state); }
+        public void Apply(GpuPowerLevel? level) { if (Active) ((IGpuPowerTarget)owner).Apply(level); }
+        public void Apply(string id) { if (Active) ((ICpuPowerOverlayTarget)owner).Apply(id); }
+        public void Apply(IReadOnlyList<int> counts) { if (Active) ((IUndervoltTarget)owner).Apply(counts); }
+    }
 
     /// <summary>The GPU-OC preset for the current mode, or stock (0/0, follow-profile) if none is saved yet (not
     /// stored). A SNAPSHOT — the caller cannot reach the stored instance through it. `internal` rather than
@@ -50,11 +75,12 @@ public sealed partial class LaptopService
     /// driver call is <see cref="IGpuOffsetsTarget.Apply"/>, made OUTSIDE this lock, because the pair has to be
     /// stored before the write can be refused (now by throwing) and the lock must never span a hardware call
     /// (docs/domain-refactoring-plan.md §4).</summary>
-    void IGpuOffsetsTarget.Store(GpuAxisState state)
+    void IGpuOffsetsTarget.Store(GpuAxisState state) => StoreOffsets(null, state);
+    private void StoreOffsets(string? key, GpuAxisState state)
     {
         lock (_state)
         {
-            var g = StoredGpuOc();
+            var g = StoredGpuOc(key);
             g.Core = state.Core; g.Mem = state.Mem;
             Save();
         }
@@ -67,11 +93,12 @@ public sealed partial class LaptopService
     /// profile" and is written back as an ABSENT override, which is how a file without the field loads and how a
     /// user returning to the default clears the choice. The EC call is
     /// <see cref="IGpuPowerTarget.Apply"/>, made OUTSIDE this lock.</summary>
-    void IGpuPowerTarget.Store(GpuPowerLevel? level)
+    void IGpuPowerTarget.Store(GpuPowerLevel? level) => StoreGpuPower(null, level);
+    private void StoreGpuPower(string? key, GpuPowerLevel? level)
     {
         lock (_state)
         {
-            StoredGpuOc().Power = GpuPowerLevels.ToStored(level);
+            StoredGpuOc(key).Power = GpuPowerLevels.ToStored(level);
             Save();
         }
     }
@@ -181,11 +208,12 @@ public sealed partial class LaptopService
     // ---- the CPU-power overlay edit contract (Application/CpuPowerOverlay.cs) ----
 
     /// <summary>Remember the overlay id as the current mode's, under the graph lock.</summary>
-    void ICpuPowerOverlayTarget.Store(string id)
+    void ICpuPowerOverlayTarget.Store(string id) => StoreCpuPower(null, id);
+    private void StoreCpuPower(string? key, string id)
     {
         lock (_state)
         {
-            Settings.CpuPowerModes[CurrentModeKey()] = id;
+            Settings.CpuPowerModes[key ?? CurrentModeKey()] = id;
             Save();
         }
     }
@@ -229,7 +257,7 @@ public sealed partial class LaptopService
 
     /// <summary>The stored Curve-Optimizer preset for the current mode, created on first write (user is
     /// configuring it). Caller holds _state.</summary>
-    private CoPreset StoredCo() => GetOrAdd(Settings.CoPresets, CurrentModeKey());
+    private CoPreset StoredCo(string? key = null) => GetOrAdd(Settings.CoPresets, key ?? CurrentModeKey());
 
     /// <summary>The Curve-Optimizer preset for the current mode, or stock (0) if none is saved yet (not stored).
     /// A SNAPSHOT — the caller cannot reach the stored instance through it. `internal` rather than public: the
@@ -277,11 +305,12 @@ public sealed partial class LaptopService
     /// before this is reached, which is where that rule is stated. It is repeated here because the all-core branch
     /// reads <c>counts[0]</c>, and a contract member that throws on a caller's empty list would be a landmine
     /// rather than a refusal.</summary>
-    IReadOnlyList<int>? IUndervoltTarget.Store(IReadOnlyList<int> counts)
+    IReadOnlyList<int>? IUndervoltTarget.Store(IReadOnlyList<int> counts) => StoreOffsets(null, counts);
+    private IReadOnlyList<int>? StoreOffsets(string? key, IReadOnlyList<int> counts)
     {
         var co = device.CurveOptimizer;
         if (co == null || counts.Count == 0) return null;
-        return new CoAxis(co.Domains, co.Range).UsesRails ? RememberRails(counts) : [RememberAllCore(counts[0])];
+        return new CoAxis(co.Domains, co.Range).UsesRails ? RememberRails(counts, key) : [RememberAllCore(counts[0], key)];
     }
 
     /// <summary>Write offsets to the SMU, in the shape this CPU takes. Reached only when
@@ -301,13 +330,13 @@ public sealed partial class LaptopService
     /// persisting, and hand back what was stored. The port clamps what it sends to the SMU anyway, so storing an
     /// out-of-range value would only make the app report an undervolt the hardware never got; with no port there
     /// is no range to clamp against, and the value is stored verbatim — the recorded asymmetry.</summary>
-    private int RememberAllCore(int requested)
+    private int RememberAllCore(int requested, string? key = null)
     {
         var co = device.CurveOptimizer;
         if (co != null) requested = new CoAxis(co.Domains, co.Range).ClampAllCore(requested);
         lock (_state)
         {
-            StoredCo().AllCore = requested;
+            StoredCo(key).AllCore = requested;
             Save();
         }
         return requested;
@@ -317,7 +346,7 @@ public sealed partial class LaptopService
     /// bounds, so one shared range would widen or narrow one of them — and hand back the clamped array. Null means
     /// nothing was remembered and nothing may be written: no port, or a count that does not match this CPU's rail
     /// list, which has no correct reading (which rail would a spare number belong to?).</summary>
-    private int[]? RememberRails(IReadOnlyList<int> counts)
+    private int[]? RememberRails(IReadOnlyList<int> counts, string? key = null)
     {
         var co = device.CurveOptimizer;
         if (co == null || co.Domains.Count != counts.Count) return null;
@@ -325,7 +354,7 @@ public sealed partial class LaptopService
         var clamped = axis.ClampEach(counts);
         lock (_state)
         {
-            axis.File(StoredCo(), clamped);
+            axis.File(StoredCo(key), clamped);
             Save();
         }
         return clamped;

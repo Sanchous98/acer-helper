@@ -1,14 +1,13 @@
 using AcerHelper.Domain;
 using AcerHelper.Infrastructure.Lighting;
 using static AcerHelper.Infrastructure.Vendors.Acer.AcerCol04Lighting;
+using Paint = AcerHelper.Infrastructure.Vendors.Acer.Col04Paint;
+using Target = AcerHelper.Infrastructure.Vendors.Acer.Col04Target;
 
 namespace AcerHelper.Infrastructure.Vendors.Acer;
 
 internal sealed class Col04Controller : IRgbController
 {
-    private enum Target { Palette, Flash, Keys, Bar }
-    private sealed record Paint(Target Target, byte[][] Reports, byte? Level = null,
-        TaskCompletionSource? Completion = null);
     private readonly object _gate = new();
     private readonly List<Paint> _pending = [];
     private readonly AccentColor[] _colors = new AccentColor[4];
@@ -16,8 +15,7 @@ internal sealed class Col04Controller : IRgbController
     private readonly Thread _worker;
     private readonly Col04Session _session = new();
     private readonly Func<byte[][], byte?, byte?> _send;
-    private readonly Col04PaintPolicy _policy;
-    private readonly Func<long> _clock;
+    private readonly Col04PaintStrategy _strategy;
     private bool _stop;
     private volatile bool _reachable;
     private Direction _direction = Direction.Right;
@@ -26,7 +24,7 @@ internal sealed class Col04Controller : IRgbController
     public string ProfileFollowKey => "acer.lightbarFollowsProfile";
     public IReadOnlyList<RgbZone> Zones { get; }
 
-    internal Col04Controller(AcerEcHidController ec, Col04PaintPolicy policy,
+    internal Col04Controller(AcerEcHidController ec, Col04PaintStrategy strategy,
         Func<int?>? readLevel = null, Action<byte>? prepareLevel = null)
         : this(readLevel, (session, reports, level) =>
         {
@@ -37,7 +35,7 @@ internal sealed class Col04Controller : IRgbController
                 result = session.LastRead;
             });
             return result;
-        }, Probe(), policy)
+        }, Probe(), strategy)
     {
     }
 
@@ -48,15 +46,14 @@ internal sealed class Col04Controller : IRgbController
     }
 
     internal Col04Controller(Func<int?>? readLevel, Func<Col04Session, byte[][], byte?, byte?> send, bool reachable,
-        Col04PaintPolicy policy, Func<long>? clock = null)
+        Col04PaintStrategy strategy)
     {
         _reachable = reachable;
         _send = (reports, level) => send(_session, reports, level);
-        _policy = policy;
-        _clock = clock ?? (() => Environment.TickCount64);
+        _strategy = strategy;
         Zones = [
             new("Keyboard", 4, RgbEffects.Keyboard.Select(e => e.ToModeInfo()).ToList(),
-                Keys, Zone, readLevel),
+                Keys, Zone, readLevel, applyColors: Colors),
             new("Lightbar", 1, RgbEffects.Lightbar.Select(e =>
                 e.ModeByte == 4 ? new RgbModeInfo(e.Name, true, true, e) : e.ToModeInfo()).ToList(),
                 Bar, canFollowProfile: true)
@@ -85,9 +82,8 @@ internal sealed class Col04Controller : IRgbController
             }
             _speed = Math.Clamp(speed, (byte)1, (byte)9);
             _direction = direction == 2 ? Direction.Left : Direction.Right;
-            var frames = Animate(AnimationFor(effect.ModeByte), _speed, _direction, remember: true);
-            if (!_policy.CheckIdleLevel) frames = [.. KeyboardBrightnessValue(level), .. frames];
-            return Queue(new(Target.Keys, frames, level));
+            var animation = AnimationFor(effect.ModeByte);
+            return Queue(new(Target.Keys, _strategy.Effect(level, animation, _speed, _direction), level));
         }
     }
 
@@ -105,8 +101,17 @@ internal sealed class Col04Controller : IRgbController
         }
     }
 
-    private bool Static(byte level) =>
-        Queue(new(Target.Keys, _policy.CheckIdleLevel ? RememberStatic(_colors) : StaticPaint(level, _colors), level));
+    private bool Colors(byte level, AccentColor[] colors)
+    {
+        lock (_gate)
+        {
+            colors.CopyTo(_colors, 0);
+            _knownZones = 15;
+            return Static(level);
+        }
+    }
+
+    private bool Static(byte level) => Queue(new(Target.Keys, _strategy.Static(level, _colors), level));
 
     private bool Bar(RgbModeInfo mode, byte level, byte speed, byte direction, AccentColor color)
     {
@@ -123,19 +128,12 @@ internal sealed class Col04Controller : IRgbController
 
     public void PrepareProfileColor(AccentColor color)
     {
-        if (!_policy.StagePalette || AcerProfiles.KindForFlash(color) is not { } kind) return;
-        var ready = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        if (!_strategy.StagePalette || AcerProfiles.KindForFlash(color) is not { } kind) return;
         lock (_gate)
         {
             if (_stop || !_reachable) return;
             _pending.Clear();
-            Queue(new(Target.Palette, ProfileColor(kind), Completion: ready));
-        }
-        // Only the worker touches HID. Never let a blocked device hold up
-        // power policy indefinitely; the normal post-switch flash is retained.
-        if (!ready.Task.Wait(180))
-        {
-            lock (_gate) _pending.RemoveAll(p => p.Completion == ready);
+            Queue(new(Target.Palette, ProfileColor(kind)));
         }
     }
 
@@ -146,7 +144,7 @@ internal sealed class Col04Controller : IRgbController
             if (AcerProfiles.KindForFlash(color) is not { } kind) return false;
             // Paint() follows the flash with the destination profile's zones.
             // Never send a queued repaint of the outgoing profile ahead of it.
-            if (_policy.StagePalette) _pending.Clear();
+            if (_strategy.StagePalette) _pending.Clear();
             return Queue(new(Target.Flash, ProfileFlash(kind)));
         }
     }
@@ -171,15 +169,14 @@ internal sealed class Col04Controller : IRgbController
         return true;
     }
 
-    private static bool Same(Paint paint, Paint? prior) => prior != null && paint.Level == prior.Level &&
-        paint.Reports.Length == prior.Reports.Length &&
-        paint.Reports.Zip(prior.Reports).All(pair => pair.First.SequenceEqual(pair.Second));
+    private bool Superseded(Paint paint)
+    {
+        lock (_gate) return _stop || _pending.Any(p => p.Target is Target.Flash or Target.Palette ||
+            (p.Target == Target.Keys && !paint.Matches(p)));
+    }
 
     private void Work()
     {
-        Paint? lastKeys = null;
-        Paint? lastBar = null;
-        long lastChange = 0, lastBarChange = 0, lastRearm = 0;
         bool logged = false;
         while (true)
         {
@@ -193,78 +190,13 @@ internal sealed class Col04Controller : IRgbController
             }
             try
             {
-                // The ENE coordinator sends eight identical replays over 3.2s.
-                // COL04 acknowledges each transfer. Replaying C2 restores a stale
-                // effect and restarting an animation at 400ms intervals is visible.
-                var now = _clock();
-                if (!_policy.CheckIdleLevel)
-                {
-                    // Keep the Bazzite sequence and its bounded repaint burst.
-                    _send(paint.Reports, paint.Level);
-                }
-                else if (paint.Target == Target.Keys && paint.Level is byte level)
-                {
-                    if (now - lastChange < 4000 && Same(paint, lastKeys)) continue;
-                    bool restore = level == 0 || lastKeys?.Level != level;
-                    if (!restore)
-                    {
-                        // Display the new effect first. After a possible idle
-                        // timeout check the actual receiver level in this session.
-                        if (now - lastRearm < 4000) _send(paint.Reports, null);
-                        else
-                        {
-                            var actual = _send([.. paint.Reports, .. Read(Field.Brightness)], null);
-                            // A newer profile or edit can arrive during this session.
-                            // Don't spend another session waking the outgoing mode.
-                            lock (_gate)
-                            {
-                                if (_stop) return;
-                                if (_pending.Any(p => p.Target is Target.Flash or Target.Palette ||
-                                    (p.Target == Target.Keys && !Same(paint, p))))
-                                {
-                                    lastChange = lastRearm = _clock() - 4000;
-                                    continue;
-                                }
-                            }
-                            restore = actual != level;
-                            // COL01 can reset the active effect to Wave. Never
-                            // send it after the selected mode. Only a wake or
-                            // level change needs the full preparation sequence.
-                        }
-                    }
-                    if (restore)
-                    {
-                        _send([.. KeyboardBrightness(level), .. paint.Reports], level);
-                        lastRearm = _clock();
-                    }
-                    lastKeys = paint;
-                    lastChange = _clock();
-                }
-                else if (paint.Target == Target.Bar)
-                {
-                    if (now - lastBarChange < 4000 && Same(paint, lastBar)) continue;
-                    _send(paint.Reports, null);
-                    lastBar = paint;
-                    lastBarChange = _clock();
-                }
-                else
-                {
-                    _send(paint.Reports, null);
-                    lastBar = null;
-                    if (paint.Target is Target.Flash or Target.Palette)
-                    {
-                        // Retain only the previous level as a hint. Always send
-                        // the destination mode and check the post-flash level.
-                        lastChange = lastRearm = _clock() - 4000;
-                    }
-                    else lastKeys = null; // lid blank
-                }
+                _strategy.Apply(paint, _send, () => Superseded(paint));
                 _reachable = true;
                 logged = false;
             }
             catch (Exception ex)
             {
-                lastKeys = lastBar = null;
+                _strategy.Invalidate();
                 _reachable = false;
                 System.Diagnostics.Trace.WriteLine(ex);
                 if (!logged || _session.Faulted)
@@ -283,7 +215,6 @@ internal sealed class Col04Controller : IRgbController
                 lock (_gate) { _stop = true; _pending.Clear(); }
                 return;
             }
-            finally { paint.Completion?.TrySetResult(); }
         }
     }
 

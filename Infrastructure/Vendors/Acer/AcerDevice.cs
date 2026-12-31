@@ -47,6 +47,11 @@ public sealed partial class AcerDevice : GenericDevice
     /// the EC/WMI transports so its worker stops before the handles it uses go away.</summary>
     private RgbDevice? _col04;
 
+    private void WireCol04(Col04Controller controller)
+    {
+        Lighting = _col04 = new RgbDevice(controller);
+    }
+
     public override void Dispose()
     {
         _col04?.Dispose();

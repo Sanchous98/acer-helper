@@ -295,6 +295,13 @@ public sealed partial class LaptopService
     // write under it. What no caller can do any more is perform the port write WITHOUT the announcement, which is
     // the double-flash the use case removes.
 
+    PerformanceProfile? IProfileTarget.WithProfileSource(Func<PerformanceProfile?> operation)
+    {
+        // Source reconciliation already enters the switch under this reentrant
+        // lock. Always enter it before the switch's short deduplication lock.
+        lock (_state) return operation();
+    }
+
     bool IProfileTarget.CanApply(PerformanceProfile profile)
     {
         var pp = device.PowerProfiles;
@@ -312,11 +319,8 @@ public sealed partial class LaptopService
         if (device.PowerProfiles is not { } pp) return null;   // absent port: a capability fact, not a refusal
         lock (_state)
         {
-            // The EC may start displaying its current palette as soon as the
-            // profile changes. Stage the destination index before that point.
-            if (device.Lighting is { ProfileFollowKey: { } key } lights &&
-                GetDeviceFlag(key, true) && FlashColorOf(profile) is { } color)
-                lights.PrepareProfileColor(color);
+            if (device.Lighting?.ProfileFollowKey is { } key && GetDeviceFlag(key, true))
+                device.PrepareProfileIndicator?.Invoke(profile);
             WriteOrThrow("profile switch", () => pp.Set(profile), () => pp.LastError);
             return profile;
         }

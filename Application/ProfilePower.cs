@@ -60,7 +60,9 @@ public interface ISetTurboTarget
 /// caller (the UI's Turbo action catches it and shows the message).</summary>
 public sealed class SetTurbo(ISetTurboTarget target, SwitchProfile switchProfile)
 {
-    public PerformanceProfile? Run(bool on)
+    public PerformanceProfile? Run(bool on) => switchProfile.WithProfileSource(() => Change(on));
+
+    private PerformanceProfile? Change(bool on)
     {
         if (!target.HasProfiles) return null;
 

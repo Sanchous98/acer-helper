@@ -4,6 +4,11 @@ For the independent Acer EC route, see [COL04 lighting protocol](col04-lighting.
 It covers the receiver firmware, zone order, timing, reply matching and the
 five tested flash indices. The earlier `A4` captures below concern the ENE HID route.
 
+**Idle wake (2026-12-31):** the stock ENE keyboard report enables saved
+parameters at `850B`. A COL04 paint that saves only `8490` can look correct
+until the next keypress after timeout, then revert to Wave. See the
+[controlled reset, register readbacks and COL04-only fix](col04-lighting.md#native-idle-recall-through-col04).
+
 Reverse-engineered from NitroSense 5.1.392 (OpenRGB fork + `AcerECKeyboardController.dll` /
 `AcerECLightbarController.dll` disassembly), API Monitor / Frida captures of the live stack, and
 direct on-device HID/WMI/SMBIOS/ACPI probing. Goal: drive per-profile lighting from **AcerHelper**

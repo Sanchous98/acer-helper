@@ -194,6 +194,7 @@ public class ProfileSwitchBrightnessTests
 
         var f = LaptopServiceFixture.WithProfiles(settings, current: TestProfiles.Performance);
         f.Device.Lighting = new RgbDevice(controller);
+        f.Device.PrepareProfileIndicator = p => controller.Events.Add($"prepare:{p.Id}");
         f.Pp!.TraitsOf = p => p.Id switch
         {
             "eco" => new ProfileTraits(ProfileKind.Eco, FlashColor: EcoFlash),
@@ -231,9 +232,6 @@ public class ProfileSwitchBrightnessTests
         public List<AccentColor> Flashes { get; } = [];
 
         public void Zone(byte brightness) => Events.Add($"zone:{brightness}");
-
-        public void PrepareProfileColor(AccentColor color) =>
-            Events.Add(color == EcoFlash ? "prepare:eco" : "prepare:other");
 
         public bool SetProfileFlash(AccentColor color)
         {

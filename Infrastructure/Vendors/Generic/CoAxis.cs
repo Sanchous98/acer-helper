@@ -106,5 +106,7 @@ public sealed class CoAxis
     /// The policy is <see cref="ModeAxisTable.PolicyWhenNoModeWasEverConfigured"/> (<c>LeaveUntouched</c> for an
     /// empty store, <c>ForceStock</c> for a missing preset); this is where those words become counts, and where
     /// "leave untouched" means no message at all rather than a zero.</summary>
-    public int[]? Reapply(CoPreset preset, bool storeIsEmpty) => storeIsEmpty ? null : Rows(preset);
+    public int[]? Reapply(CoPreset preset, bool storeIsEmpty) =>
+        storeIsEmpty && ModeAxisTable.PolicyWhenNoModeWasEverConfigured(ModeAxis.Co) == EmptyAxisPolicy.LeaveUntouched
+            ? null : Rows(preset);
 }

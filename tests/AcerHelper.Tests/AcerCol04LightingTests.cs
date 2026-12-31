@@ -49,7 +49,7 @@ public class AcerCol04LightingTests
         CheckFrames(StaticPaint(100, [Green, Green, Green, Green]),
             "008490", "01DA",
             "0080FE", "0164",
-            "0080F2", "030C00FF0000FF0000FF0000FF00", "0080E0", "01DA");
+            "0080F2", "030C00FF0000FF0000FF0000FF00", "0080E0", "01DA", "00850B", "0101");
         Assert.Throws<ArgumentOutOfRangeException>(() => StaticPaint(101, [Green, Green, Green, Green]));
         Assert.Throws<ArgumentOutOfRangeException>(() => KeyboardBrightnessValue(101));
     }
@@ -59,9 +59,9 @@ public class AcerCol04LightingTests
     {
         Assert.Equal(Report("0B1400CE0300008490"), Read(Field.SavedMode)[0]);
         Assert.Equal(Report("0B1400CE03000080E1"), Read(Field.ActiveMode)[0]);
-        CheckFrames(RememberAnimation(Animation.Wave), "008490", "01C5", "0080E0", "01C5");
+        CheckFrames(RememberAnimation(Animation.Wave), "008490", "01C5", "0080E0", "01C5", "00850B", "0101");
         CheckFrames(RememberStatic([Green, Green, Green, Green]),
-            "008490", "01DA", "0080F2", "030C00FF0000FF0000FF0000FF00", "0080E0", "01DA");
+            "008490", "01DA", "0080F2", "030C00FF0000FF0000FF0000FF00", "0080E0", "01DA", "00850B", "0101");
         Assert.Throws<ArgumentOutOfRangeException>(() => RememberAnimation((Animation)0xCF));
     }
 
@@ -88,6 +88,9 @@ public class AcerCol04LightingTests
     {
         CheckFrames(Animate(Enum.Parse<Animation>(animation), 9, Direction.Left),
             "00848E", "0109", "0081FE", "0109", "0081FD", "0102", "0080E0", command);
+        CheckFrames(Animate(Enum.Parse<Animation>(animation), 5, Direction.Left, remember: true),
+            "00848E", "0105", "0081FE", "0105", "0081FD", "0102", "008514", "0102",
+            "008490", command, "0080E0", command, "00850B", "0101");
     }
 
     [Fact]

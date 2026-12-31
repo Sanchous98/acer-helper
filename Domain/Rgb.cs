@@ -38,19 +38,22 @@ public sealed class RgbZone
         Func<RgbModeInfo, byte, byte, byte, AccentColor, bool> applyEffect,   // (effect, brightness, speed, direction, colour)
         Func<int, byte, AccentColor, bool>? applySubZone = null,
         Func<int?>? readBrightness = null,
-        bool canFollowProfile = false)
+        bool canFollowProfile = false,
+        Func<byte, AccentColor[], bool>? applyColors = null)
     {
         Name = name;
         SubZones = Math.Max(1, subZones);
         Effects = effects;
         _applyEffect = applyEffect;
         _applySubZone = applySubZone;
+        _applyColors = applyColors;
         _readBrightness = readBrightness;
         CanFollowProfile = canFollowProfile;
     }
 
     private readonly Func<RgbModeInfo, byte, byte, byte, AccentColor, bool> _applyEffect;
     private readonly Func<int, byte, AccentColor, bool>? _applySubZone;
+    private readonly Func<byte, AccentColor[], bool>? _applyColors;
     private readonly Func<int?>? _readBrightness;
 
     public string Name { get; }
@@ -78,6 +81,15 @@ public sealed class RgbZone
     public bool ApplySubZone(int index, byte brightness, AccentColor color)
         => _applySubZone?.Invoke(index, brightness, color) ?? false;
 
+    public bool ApplyColors(byte brightness, AccentColor[] colors)
+    {
+        if (colors.Length != SubZones) throw new ArgumentException("Expected one colour per subzone.", nameof(colors));
+        if (_applyColors != null) return _applyColors(brightness, colors);
+        bool ok = true;
+        for (int i = 0; i < colors.Length; i++) ok &= ApplySubZone(i, brightness, colors[i]);
+        return ok;
+    }
+
     /// <summary>The zone's brightness the firmware currently reports (0..100), or null if it can't be read.
     /// The RGB itself is usually a write-only transport, but some zones expose a brightness read (e.g. the
     /// Acer keyboard via the gaming WMI) so the UI can sync to out-of-band Fn-key changes.</summary>
@@ -102,10 +114,6 @@ public interface IRgbDevice
     /// re-asserted by re-sending this palette - once per action, at the action instant - and never by writing
     /// the zone. See <see cref="RgbZone.CanFollowProfile"/> and docs/lighting-an18-61.md.</summary>
     bool SetProfileFlash(AccentColor color);
-
-    /// <summary>Stage a profile palette before the firmware changes modes.
-    /// Do not trigger a flash. Controllers without a separate slot do nothing.</summary>
-    void PrepareProfileColor(AccentColor color) { }
 
     /// <summary>Turn every controllable zone off (brightness 0). Used to blank a backlight that's hidden — e.g.
     /// the lid is shut but the machine stays awake in clamshell (keep-awake) mode — without disturbing the app's

@@ -29,7 +29,7 @@ internal static class AcerCol04Lighting
     {
         FirstRed = 0x80F2, FirstGreen = 0x80F3, FirstBlue = 0x80F4,
         ActiveMode = 0x80E1, Brightness = 0x80FE, ActiveDirection = 0x81FD, ActiveSpeed = 0x81FE,
-        SavedSpeed = 0x848E, SavedMode = 0x8490, SavedDirection = 0x8514, UseSavedSpeed = 0x850B
+        SavedSpeed = 0x848E, SavedMode = 0x8490, SavedDirection = 0x8514, UseSavedParameters = 0x850B
     }
 
     internal static ReadOnlySpan<byte> Signature => [Id, 0x70, 0x41];
@@ -84,7 +84,7 @@ internal static class AcerCol04Lighting
     }
 
     /// <summary>Write the brightness register WITHOUT applying it. Measured on the AN18-61: the C2
-    /// apply always restores the default Wave (active mode reads C5 even with 8490=DA), so a static
+    /// apply restores the default Wave when 850B is clear (even with 8490=DA), so a static
     /// paint or effect change that uses C2 visibly flashes the default effect first. The following
     /// DA (or animation) apply uses the newly written level itself.</summary>
     internal static byte[][] KeyboardBrightnessValue(byte percent)
@@ -95,32 +95,32 @@ internal static class AcerCol04Lighting
 
     internal static byte[][] KeyboardPower(bool on) => [Command(), Value(on ? (byte)0xC1 : (byte)0xC0)];
 
-    // Volatile resume mode. A command to 80E0 alone does not update 8490.
-    // Leave timing and brightness alone: this is also the sequence used in the idle test.
+    // The stock ENE keyboard handler ends at 439D by setting this volatile
+    // latch. With it clear, the receiver's C2 branch at 1254 forces Wave
+    // regardless of 8490. Commit only after sending the complete paint.
+    private static byte[][] EnableIdleRecall() =>
+        [Select((ushort)Field.UseSavedParameters), Value(1)];
+
     internal static byte[][] RememberAnimation(Animation animation)
     {
         if (!Enum.IsDefined(animation)) throw new ArgumentOutOfRangeException(nameof(animation));
         byte mode = (byte)animation;
-        return [Select((ushort)Field.SavedMode), Value(mode), Command(), Value(mode)];
+        return [Select((ushort)Field.SavedMode), Value(mode), Command(), Value(mode), .. EnableIdleRecall()];
     }
 
     internal static byte[][] RememberStatic(ReadOnlySpan<AccentColor> zones)
-        => [.. SaveStaticMode(), .. Keyboard(zones)];
+        => [.. SaveStaticMode(), .. Keyboard(zones), .. EnableIdleRecall()];
 
-    // The saved-mode write on its own. Static() sends this BEFORE KeyboardBrightness(level): the
-    // brightness step applies C2, and C2 restores the mode read from 8490 — leaving it at the
-    // previous effect (or the boot-time C5 wave) is what made every change pass visibly through
-    // that effect before the new static colours landed.
+    // The saved-mode write on its own. This does not enable recall.
     internal static byte[][] SaveStaticMode()
         => [Select((ushort)Field.SavedMode), Value(0xDA)];
 
     /// <summary>A static paint in one apply: saved mode, brightness register, colour block, then the
-    /// explicit DA. No C2 — C2 always restores active C5 (the default Wave) even with 8490=DA, which
-    /// made every brightness or colour change flash the default effect before DA landed.</summary>
+    /// explicit DA. Avoid a C2 refresh before the new colours are available.</summary>
     internal static byte[][] StaticPaint(byte level, ReadOnlySpan<AccentColor> zones)
     {
         ArgumentOutOfRangeException.ThrowIfGreaterThan(level, (byte)100);
-        return [.. SaveStaticMode(), .. KeyboardBrightnessValue(level), .. Keyboard(zones)];
+        return [.. SaveStaticMode(), .. KeyboardBrightnessValue(level), .. Keyboard(zones), .. EnableIdleRecall()];
     }
 
     internal static byte[][] Animate(Animation animation, byte speed, Direction direction = Direction.Right,
@@ -129,10 +129,11 @@ internal static class AcerCol04Lighting
         if (!Enum.IsDefined(animation)) throw new ArgumentOutOfRangeException(nameof(animation));
         CheckTiming(speed, direction);
         // With the latch set, the receiver overwrites 81FE from 848E during dispatch.
-        // Both are shared with the bar. Do not change the latch itself.
+        // Both are shared with the bar. C2 also reloads 81FD from 8514.
         return [
             Select(0x848E), Value(speed), Select(0x81FE), Value(speed),
             Select(0x81FD), Value((byte)direction),
+            .. (remember ? new[] { Select((ushort)Field.SavedDirection), Value((byte)direction) } : Array.Empty<byte[]>()),
             .. (remember ? RememberAnimation(animation) : new[] { Command(), Value((byte)animation) })
         ];
     }

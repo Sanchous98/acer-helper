@@ -20,7 +20,6 @@ public interface IRgbController : IDisposable
     /// <summary>Paint the "operating mode" indicator colour (see <see cref="IRgbDevice.SetProfileFlash"/>).
     /// Default: unsupported (controllers without a profile indicator don't override this).</summary>
     bool SetProfileFlash(AccentColor color) => false;
-    void PrepareProfileColor(AccentColor color) { }
 
     /// <summary>Turn every zone this controller drives off (see <see cref="IRgbDevice.Blank"/>). Default:
     /// unsupported (no-op) — controllers that can blank their zones override this.</summary>
@@ -44,11 +43,6 @@ public sealed class RgbDevice(params IRgbController[] controllers) : IRgbDevice,
     public bool SetProfileFlash(AccentColor color)
     {
         return controllers.Aggregate(false, (current, c) => current | c.SetProfileFlash(color));
-    }
-
-    public void PrepareProfileColor(AccentColor color)
-    {
-        foreach (var controller in controllers) controller.PrepareProfileColor(color);
     }
 
     public bool Blank()

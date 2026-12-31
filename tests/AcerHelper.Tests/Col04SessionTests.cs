@@ -61,7 +61,7 @@ public class Col04SessionTests
         {
             sent.Add(frames);
             return null;
-        }, true, Col04PaintPolicy.Direct);
+        }, true, new DirectCol04PaintStrategy());
         var green = new AccentColor(0, 255, 0);
         rgb.PrepareProfileColor(new(0, 220, 16));
         var keys = rgb.Zones[0];
@@ -78,13 +78,17 @@ public class Col04SessionTests
     {
         using var sent = new BlockingCollection<(byte[][] Reports, byte? Level)>();
         using var rgb = new Col04Controller(() => 100,
-            (_, reports, level) => { sent.Add((reports, level)); return null; }, true, Col04PaintPolicy.WithIdleWake);
+            (_, reports, level) => { sent.Add((reports, level)); return null; }, true, new WindowsCol04PaintStrategy());
         var keys = rgb.Zones[0];
         AccentColor[] colors = [new(255, 0, 0), new(0, 255, 0), new(0, 0, 255), new(255, 255, 255)];
         for (int i = 0; i < 4; i++) Assert.True(keys.ApplySubZone(i, 75, colors[i]));
         Assert.True(sent.TryTake(out var first, 2000));
         Assert.Equal((byte)75, first.Level);
         Assert.Equal(KeyboardBrightness(75).Concat(RememberStatic(colors)).ToArray(), first.Reports);
+        Array.Reverse(colors);
+        Assert.True(keys.ApplyColors(75, colors));
+        Assert.True(sent.TryTake(out var complete, 2000));
+        Assert.Equal(RememberStatic(colors), complete.Reports);
         Assert.True(keys.ApplySubZone(3, 75, colors[3]));
         Assert.False(sent.TryTake(out _, 100));
         Assert.True(keys.ApplyEffect(keys.Effects[3], 50, 9, 2, default));
@@ -96,7 +100,7 @@ public class Col04SessionTests
         Assert.True(bar.ApplyEffect(bar.Effects[1], 25, 4, 1, colors[0]));
         Assert.True(sent.TryTake(out var breathing, 2000));
         Assert.Null(breathing.Level);
-        Assert.Equal(Lightbar(BarMode.Breathing, colors[0], 25, 4, colors[1], 100, Direction.Left), breathing.Reports);
+        Assert.Equal(Lightbar(BarMode.Breathing, colors[0], 25, 4, new(0, 255, 0), 100, Direction.Left), breathing.Reports);
     }
 
     [Theory]
@@ -110,7 +114,7 @@ public class Col04SessionTests
         {
             sent.Add((frames, level));
             return actual;
-        }, true, Col04PaintPolicy.WithIdleWake, () => Interlocked.Read(ref now));
+        }, true, new WindowsCol04PaintStrategy(() => Interlocked.Read(ref now)));
         var keys = rgb.Zones[0];
         Assert.True(keys.ApplyEffect(keys.Effects[0], 100, 1, 1, default));
         Assert.True(sent.TryTake(out _, 2000));
@@ -134,17 +138,17 @@ public class Col04SessionTests
     }
 
     [Fact]
-    public void PrepareStagesJustTheDestinationIndexBeforeReturning()
+    public void PrepareQueuesJustTheDestinationIndex()
     {
         using var sent = new BlockingCollection<byte[][]>();
         using var rgb = new Col04Controller(() => 100, (_, frames, _) =>
         {
             sent.Add(frames);
             return null;
-        }, true, Col04PaintPolicy.WithIdleWake);
+        }, true, new WindowsCol04PaintStrategy());
         var eco = new AccentColor(0, 220, 16);
         rgb.PrepareProfileColor(eco);
-        Assert.True(sent.TryTake(out var index));
+        Assert.True(sent.TryTake(out var index, 2000));
         var flash = ProfileFlash(AcerHelper.Infrastructure.Vendors.Generic.ProfileKind.Eco);
         Assert.Equal(flash[..2], index);
         Assert.True(rgb.SetProfileFlash(eco));
@@ -162,7 +166,7 @@ public class Col04SessionTests
             sent.Add(frames);
             if (frames[^1][5] == 1) resume.Wait(2000);
             return 0;
-        }, true, Col04PaintPolicy.WithIdleWake);
+        }, true, new WindowsCol04PaintStrategy());
         var keys = rgb.Zones[0];
         var green = new AccentColor(0, 255, 0);
         var red = new AccentColor(255, 0, 0);
@@ -246,7 +250,7 @@ public class Col04SessionTests
         foreach (var command in commands)
         {
             var reports = Animate((Animation)command, 5, Direction.Left, remember: true);
-            Assert.Equal(RememberAnimation((Animation)command), reports[^4..]);
+            Assert.Equal(RememberAnimation((Animation)command), reports[^6..]);
         }
         Assert.Throws<ArgumentOutOfRangeException>(() => Col04Controller.AnimationFor(0xCF));
         Assert.Null(AcerProfiles.KindForFlash(new(0, 0, 0)));

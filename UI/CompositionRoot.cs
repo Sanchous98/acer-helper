@@ -48,11 +48,7 @@ internal static class CompositionRoot
         // The contracts LaptopService IMPLEMENTS rather than declares: it is the layer that owns the graph and
         // the ports, so it is the one implementation of each. The forward registrations are what let a use case
         // depend on a contract without naming the service.
-        services.AddSingleton<IUndervoltTarget>(sp => sp.GetRequiredService<LaptopService>());
         services.AddSingleton<IFanAxisTarget>(sp => sp.GetRequiredService<LaptopService>());
-        services.AddSingleton<IGpuOffsetsTarget>(sp => sp.GetRequiredService<LaptopService>());
-        services.AddSingleton<IGpuPowerTarget>(sp => sp.GetRequiredService<LaptopService>());
-        services.AddSingleton<ICpuPowerOverlayTarget>(sp => sp.GetRequiredService<LaptopService>());
         services.AddSingleton<IDeclaredSettingTarget>(sp => sp.GetRequiredService<LaptopService>());
         services.AddSingleton<IProfileTarget>(sp => sp.GetRequiredService<LaptopService>());
         services.AddSingleton<IPreferenceStore>(sp => sp.GetRequiredService<LaptopService>());
@@ -132,11 +128,6 @@ internal static class CompositionRoot
 
         // The moved use cases. Each owns its dependencies through its constructor, so the UI depends on the
         // ACTION, not on the infrastructure contract behind it.
-        services.AddSingleton(sp => new ApplyUndervolt(
-            sp.GetRequiredService<IUndervoltTarget>()));
-        services.AddSingleton(sp => new ApplyGpuOffsets(sp.GetRequiredService<IGpuOffsetsTarget>()));
-        services.AddSingleton(sp => new ApplyGpuPower(sp.GetRequiredService<IGpuPowerTarget>()));
-        services.AddSingleton(sp => new ApplyCpuPowerOverlay(sp.GetRequiredService<ICpuPowerOverlayTarget>()));
         services.AddSingleton(sp => new ApplyFanCurve(sp.GetRequiredService<IFanAxisTarget>()));
         services.AddSingleton(sp => new ApplyFanSelection(sp.GetRequiredService<IFanAxisTarget>()));
         services.AddSingleton(sp => new ApplyDeclaredSetting(sp.GetRequiredService<IDeclaredSettingTarget>()));
@@ -218,10 +209,6 @@ internal static class CompositionRoot
             return new AppController(desktop, svc, startMinimized,
                 sp.GetRequiredService<SwitchProfile>(),
                 sp.GetRequiredService<LightingCoordinator>(),
-                sp.GetRequiredService<ApplyUndervolt>(),
-                sp.GetRequiredService<ApplyGpuOffsets>(),
-                sp.GetRequiredService<ApplyGpuPower>(),
-                sp.GetRequiredService<ApplyCpuPowerOverlay>(),
                 sp.GetRequiredService<ApplyFanCurve>(),
                 sp.GetRequiredService<ApplyFanSelection>(),
                 sp.GetRequiredService<ApplyDeclaredSetting>(),

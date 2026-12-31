@@ -569,6 +569,20 @@ public class LightingAdoptionTests
     private static FakeLightZones Mode(int brightness)
         => FakeLightZones.Of(ZoneName, new LightZoneState(true, 0, brightness, 5, 1, 0xFF0000, []));
 
+    [Fact]
+    public void PostedBrightnessFromPreviousModeCannotOverwriteDestination()
+    {
+        using var posts = new System.Collections.Concurrent.BlockingCollection<Action>();
+        var destination = Mode(75);
+        var vm = Lighting(Zone(new StaleRegister(25), []), Mode(100), a => posts.Add(a));
+        vm.AdoptFromInput();
+        Assert.True(posts.TryTake(out var delayed, 2000));
+        vm.Reload(destination);
+        delayed();
+        Assert.Equal(75, destination[ZoneName].Brightness);
+        Assert.Empty(destination.Writes);
+    }
+
     /// <summary>The composite: one RGB zone over the given mode, whose brightness read is the controllable
     /// register. Built the way <c>AppController.BuildUi</c> builds it — no poster is passed for the panels, so
     /// nothing here can reach the event path (that is the point of the first test).</summary>

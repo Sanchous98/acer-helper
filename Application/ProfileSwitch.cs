@@ -23,6 +23,10 @@ namespace AcerHelper.Application;
 /// and it can only be the use case's while the two halves are separately callable.</summary>
 public interface IProfileTarget
 {
+    // Keep the source stable from the availability decision until its slot
+    // has been committed. A target without source slots needs no scope.
+    PerformanceProfile? WithProfileSource(Func<PerformanceProfile?> operation) => operation();
+
     /// <summary>Whether the LIVE power source offers <paramref name="profile"/> right now. A profile the source
     /// does not offer must never be written (the battery set has no Turbo; the AC set has no Eco), so this is the
     /// gate the use case consults BEFORE anything is written. Reads the effective source, so it is the service's
@@ -204,6 +208,18 @@ public sealed class SwitchProfile(IProfileTarget target, IProfileAnnouncer annou
     /// when the port already reports the target.</summary>
     public PerformanceProfile? Run(PerformanceProfile profile, bool transient = false, bool force = false)
     {
+        bool announce = false;
+        var result = WithProfileSource(() => Switch(profile, transient, force, out announce));
+        if (announce) announcer.OnProfileApplied(result!);
+        return result;
+    }
+
+    internal PerformanceProfile? WithProfileSource(Func<PerformanceProfile?> operation) =>
+        target.WithProfileSource(operation);
+
+    private PerformanceProfile? Switch(PerformanceProfile profile, bool transient, bool force, out bool announce)
+    {
+        announce = false;
         if (!target.CanApply(profile)) return null;
 
         // Dedup BEFORE the port call: if we wrote this same target a moment ago, the machine is already (being
@@ -248,7 +264,7 @@ public sealed class SwitchProfile(IProfileTarget target, IProfileAnnouncer annou
             _lastWriteAt = _clock();
         }
 
-        announcer.OnProfileApplied(applied);
+        announce = true;
         return applied;
     }
 }

@@ -116,19 +116,18 @@ bytes are meaningful only with their associated parameter writes.
 | Select static colour | `00 80 F2` → `03 0C` + four RGB triples → apply `DA` | Four independent zones, left to right. Returns from animated effects to static. |
 | EC colour refresh | Same block → apply `C2` | Four independent colours; blue/green verified with the monitor. Can restore cached mode, so not equivalent to `DA`. |
 | Brightness | `00 80 FE` → `01 level` → apply `C2` | Decimal 0–100; 25 dim, 100 bright. EC level table: 0, 25, 50, 75, 100. |
-
-The EC timer rearm (COL01 feature `000A` apply, sent from the COL04 worker's `prepare` step) writes the lighting
-settings frame; measured on the AN-61 that write resets the receiver's active mode to `C5` (the default Wave)
-while the following COL04 frames are still in flight — the visible default-effect flash on every colour, effect
-or brightness change. Linux therefore selects `Col04PaintPolicy.Direct`. The cells below refer to lighting itself, not
-this COL01 settings path.
-
-A static paint writes the saved-mode register (`8490=DA`), the brightness register (`80FE`), the colour block and a
-single `DA` apply — **no `C2`**. Measured on the AN-61: `C2` also restores the default Wave every time (after
-`C2` alone `80E1` reads `C5` while `8490` stays `DA`). The final `DA` (or animation) apply uses the newly written
-brightness level itself. The codec's `StaticPaint` owns that order.
 | Off / on | apply `C0` / `C1` | Off, then on **white**. Repaint the zones after `C1`. |
 | Initialisation | EC `DDFE` appends `CF` after colour refresh | `CF` alone launched the default rainbow. It did not recover stalled HID. Excluded from the codec. |
+
+On the AN18-61, rearming the timer via COL01 feature `000A` was observed
+to select `C5` before the following COL04 frames arrived. Linux therefore
+uses `DirectCol04PaintStrategy` without timer writes on lighting changes.
+
+`StaticPaint` writes the saved mode (`8490=DA`), brightness (`80FE`), the
+colour block, a single `DA` apply and finally `850B=01`. The explicit apply
+uses the new level without an intermediate `C2`. Earlier measurements of
+`C2` restoring Wave despite `8490=DA` are explained by the
+[idle recall flag](#native-idle-recall-through-col04).
 
 The observed red/green/blue/white block was
 `03 0C FF 00 00 00 FF 00 00 00 FF FF FF FF`. There is no zone mask in
@@ -172,8 +171,8 @@ resembled a stalled meteor; the owner subsequently identified Shifting.
 | `81FE` | Active speed, decimal 1–9 | Receiver clamps the value; read back 1 and 9. |
 | `848E` | Saved speed | Initially 0. Setting 9 gave active speed 9. |
 | `8490` | Saved keyboard mode in volatile RAM | Read `DA` while dark. Saving `C5` restored the wave after Shift. |
-| `8514` | Saved direction | Read 1. `C2` can copy it back. No writes tested. |
-| `850B` | Use previously saved parameters | Read 1. Do not change it. |
+| `8514` | Saved direction | `02` restored leftward Wave after idle; `01` restored at the end. |
+| `850B` | Use saved parameters on refresh | `00` selects Wave on `C2`; `01` enables native idle recall. |
 
 At `10DB` a nonzero latch causes the receiver to overwrite active speed
 with saved speed, then clamp to 1–9. Saved zero therefore produces speed 1.
@@ -182,9 +181,9 @@ visibly affect `A1`, `A2` or `D7`. With the saved speed set, wave, bar
 breathing and bar colour cycling were faster at 9 than at 1. The application
 must not assume simultaneous independent speeds for the two surfaces.
 
-For a wave, select `848E` and write speed, select `81FD` and write direction,
-then apply `C5`. The codec also mirrors speed into `81FE` for the latch-clear
-case, which was modelled only. In the tests the original `848E=00`,
+For a persistent Wave, write speed to `848E` and `81FE`, direction to
+`81FD` and `8514`, mode `C5` to `8490` and `80E0`, then enable recall
+with `850B=01`. In the tests the original `848E=00`,
 `81FE=01`, `81FD=01`, `850B=01` were verified again after restoration.
 The `C2` branch at `1181` depends on the latch and brightness; prefer `DA`
 to explicitly select static after an effect.
@@ -230,8 +229,97 @@ sets the saved and immediate modes without changing speed, direction or level.
 `RememberStatic` restores the static selector as well as the zone colours.
 Use immediate-only operations for temporary previews. A saved effect does
 not establish that writing **while dark** wakes the keys or that changes
-survive a power cycle. Other animations, a clear latch, suspend and persistence
-of non-default directions across idle have not been tested on hardware.
+survive a power cycle. See the follow-up below for the missing condition
+in this early test: `850B` was already set.
+
+### Idle wake with the saved-parameter latch clear (2026-12-31)
+
+On Windows with AcerHelper closed, the receiver returned `850B=00`,
+`8490=DA` and first RGB `00 FF 00` both before and after pressing Shift.
+Brightness `80FE` went from `00` to `64`. Active mode `80E1` was `C5`
+in **both** samples and the owner saw Wave. Replaying `RememberStatic`
+after wake changed active mode to `DA` at the same level. The owner saw
+green until the next timeout. This first trial left `850B` untouched.
+
+An experimental Windows probe using the application worker and the last-input fallback
+observed `C5` at +276 ms and 100% at +429 ms, closed the green paint at
++633 ms and verified `DA`. The owner confirmed green. Times start at input
+detection. This corrects an already visible Wave; it cannot prevent the
+firmware's first frames. This workaround was discarded.
+
+### Native idle recall through COL04
+
+**Finding (2026-12-31): saving `8490` alone is insufficient. End a
+configured keyboard paint with `00 85 0B` → `01 01`.** The receiver then
+restores the effect itself on keyboard activity. No running application,
+input listener, periodic repaint or direct ENE HID access is required.
+This concerns keyboard inactivity, not system suspend or the boot animation.
+
+**Firmware evidence.** Nitro AN18-61, BIOS V1.53, EC 1.08. The local
+update image SHA-256 was unchanged:
+`F700511930F89F821BFF2C2EF3AD6ACDDC0E27E2B1105BB36939527313DC1E81`.
+The following code offsets are relative to each embedded receiver image.
+The register names in the table above use the COL04 address window.
+
+- Initialisation at `48A0` clears internal `050B` (`850B` through COL04).
+- The ENE keyboard handler saves mode, speed and direction at `4363`–`4374`,
+  dispatches the immediate command, then sets `050B=01` at `439D`.
+- Dispatch at `10DB` reads the flag. For `C2`, the clear path from `1181`
+  reaches `1254`, which requests `C5` regardless of the saved mode. With
+  the flag set and nonzero brightness, `11EC`–`1202` restores saved speed,
+  direction and mode. The offline model reproduced both paths for static
+  and all seven animations in both images. Only static green and leftward
+  Wave were visually checked in this follow-up.
+
+**Control and reproduction.** AcerHelper was closed. One ordinary ENE
+Feature report `A4 21 02 64 00 01 00 FF 00 0F 00` selected static green.
+The following values were read through COL04. `80F2`–`80F4` remained
+`00 FF 00` throughout. Pairs in the last two columns are active/saved.
+
+| Observation | `80FE` | `80E1` | `8490` | `850B` | Speed `81FE/848E` | Direction `81FD/8514` |
+|---|---|---|---|---|---|---|
+| Before ENE, Wave visible | `64` | `C5` | `DA` | `00` | `09/09` | `01/00` |
+| After ENE, static green | `64` | `DA` | `DA` | `01` | `01/00` | `01/01` |
+| ENE control, dark | `00` | `C0` | `DA` | `01` | `01/00` | `01/01` |
+| ENE control, Shift | `64` | `DA` | `DA` | `01` | `01/00` | `01/01` |
+| Clear **only** `850B` via COL04 while dark | `00` | `C0` | `DA` | `00` | `01/00` | `01/01` |
+| Shift: Wave reproduced | `64` | `C5` | `DA` | `00` | `01/00` | `01/01` |
+| COL04 green sequence below | `64` | `DA` | `DA` | `01` | `01/00` | `01/01` |
+| Next full timeout | `00` | `C0` | `DA` | `01` | `01/00` | `01/01` |
+| Shift: immediately green | `64` | `DA` | `DA` | `01` | `01/00` | `01/01` |
+
+**COL04-only sequence after the controlled reset.** Each bracket is one
+`14` payload, with matching acknowledgements, inside a single normal
+session. The keyboard was already lit at 100%. Neither the timer nor
+brightness was written. Clearing `850B` was a diagnostic control only;
+the application never clears it.
+
+```text
+[00 84 90] [01 DA]
+[00 80 F2] [03 0C 00 FF 00 00 FF 00 00 FF 00 00 FF 00]
+[00 80 E0] [01 DA]
+[00 85 0B] [01 01]
+```
+
+**Direction control.** The following COL04 sequence selected leftward
+Wave at speed 5. The owner confirmed the same direction after timeout
+and Shift; both reads showed `80E1/8490=C5/C5`, `81FE/848E=05/05`,
+`81FD/8514=02/02`, `850B=01`. Wave alone would be a poor test of mode
+recall because it is also the fallback. The green control above distinguishes
+the two paths. Static green and the original post-ENE timing were restored.
+
+```text
+[00 84 8E] [01 05] [00 81 FE] [01 05]
+[00 81 FD] [01 02] [00 85 14] [01 02]
+[00 84 90] [01 C5] [00 80 E0] [01 C5]
+[00 85 0B] [01 01]
+```
+
+The shared [codec](../Infrastructure/Vendors/Acer/AcerCol04Lighting.cs)
+uses this sequence for saved keyboard paints on both platforms. Immediate
+previews, profile flashes and lightbar writes do not set the flag.
+[Report tests](../tests/AcerHelper.Tests/AcerCol04LightingTests.cs) pin
+the ordering. Hardware observations here were made on Windows.
 
 ### Lightbar
 
@@ -499,9 +587,9 @@ These are individual read trials, not measured times for visible changes.
 The worker now waits 5 ms after each matching acknowledgement before the
 next payload, retaining 30 ms on open and 20 ms before leave.
 
-When following the profile, stage the destination `80E6` index before the
-profile port write. Wait at most 180 ms for this optional preparation;
-the profile must still work if lighting is unavailable. Only the normal
+When following the profile, queue the destination `80E6` index before the
+profile port write. This preparation is best-effort: the profile writer
+does not block on HID and a newer flash can supersede it. Only the normal
 post-switch sequence sends `CD`, reasserting the index in case firmware
 reset it. Whether staging removes the outgoing colour needs visual testing.
 

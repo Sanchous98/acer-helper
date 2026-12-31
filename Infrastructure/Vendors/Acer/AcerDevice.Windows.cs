@@ -121,10 +121,13 @@ public sealed partial class AcerDevice
                 Declare(new ChoiceSetting { Key = "backlight_timeout", Port = new ChoicePort(
                     [new("0", "level.off"), new("10", "power.duration_10s"), new("20", "power.duration_20s"),
                      new("30", "power.duration_30s")], () => Duration(UiGet(_apge, BlQuery)), SetDuration) });
-            var rgb = new RgbDevice(new Col04Controller(_ec, Col04PaintPolicy.WithIdleWake,
-                ReadKbBrightness, PrepareKeyboardLevel));
-            Lighting = rgb;
-            _col04 = rgb; // stop the worker before disposing the EC and WMI transports
+            var controller = new Col04Controller(_ec, new WindowsCol04PaintStrategy(),
+                ReadKbBrightness, PrepareKeyboardLevel);
+            PrepareProfileIndicator = profile =>
+            {
+                if (AcerProfiles.TraitsOf(profile).FlashColor is { } color) controller.PrepareProfileColor(color);
+            };
+            WireCol04(controller);
         }
         else
         {

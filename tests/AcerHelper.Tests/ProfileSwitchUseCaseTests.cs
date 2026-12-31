@@ -36,21 +36,36 @@ public class ProfileSwitchUseCaseTests
 
         public List<string> Calls { get; } = [];
         public List<PerformanceProfile> Remembered { get; } = [];
+        public bool InSourceScope { get; private set; }
+
+        public PerformanceProfile? WithProfileSource(Func<PerformanceProfile?> operation)
+        {
+            InSourceScope = true;
+            try { return operation(); }
+            finally { InSourceScope = false; }
+        }
 
         public bool CanApply(PerformanceProfile profile)
         {
+            Assert.True(InSourceScope);
             Calls.Add("can:" + profile.Id);
             return HasPort && CanApplyResult;   // no port is the same no-op the gate has always given
         }
 
         public PerformanceProfile? Apply(PerformanceProfile profile)
         {
+            Assert.True(InSourceScope);
             Calls.Add("apply:" + profile.Id);
             if (Refusal is { } refused) throw refused;
             return AppliedFor is { } f ? f(profile) : profile;
         }
 
-        public void Remember(PerformanceProfile profile) { Calls.Add("remember:" + profile.Id); Remembered.Add(profile); }
+        public void Remember(PerformanceProfile profile)
+        {
+            Assert.True(InSourceScope);
+            Calls.Add("remember:" + profile.Id);
+            Remembered.Add(profile);
+        }
     }
 
     private sealed class StubAnnouncer : IProfileAnnouncer

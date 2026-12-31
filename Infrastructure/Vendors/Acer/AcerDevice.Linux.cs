@@ -146,9 +146,7 @@ public sealed partial class AcerDevice
         {
             // Direct COL04 paints only. No COL01 timer writes: these reset
             // the active effect to Wave on the Bazzite reference machine.
-            var rgb = new RgbDevice(new Col04Controller(_ec, Col04PaintPolicy.Direct));
-            Lighting = rgb;
-            _col04 = rgb;
+            WireCol04(new Col04Controller(_ec, new DirectCol04PaintStrategy()));
         }
 
         // The GPU power envelope as a control of its own — same wiring and same reasoning as
