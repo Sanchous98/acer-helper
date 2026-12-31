@@ -208,10 +208,10 @@
        cannot position itself; the window is compositor-placed and its height is capped to the
        working area (UI/MainWindow.MaxFrameHeightDip). -->
   <ItemGroup>
-    <PackageReference Include="Avalonia" Version="12.2.1" />
-    <PackageReference Include="Avalonia.Desktop" Version="12.2.1" />
-    <PackageReference Include="Avalonia.Themes.Fluent" Version="12.2.1" />
-    <PackageReference Include="Avalonia.Controls.ColorPicker" Version="12.2.1" />
+    <PackageReference Include="Avalonia" Version="12.2.2" />
+    <PackageReference Include="Avalonia.Desktop" Version="12.2.2" />
+    <PackageReference Include="Avalonia.Themes.Fluent" Version="12.2.2" />
+    <PackageReference Include="Avalonia.Controls.ColorPicker" Version="12.2.2" />
     <!-- MVVM: source-generated (AOT/trim-safe) ObservableObject/[ObservableProperty]/[RelayCommand]. -->
     <PackageReference Include="CommunityToolkit.Mvvm" Version="8.4.2" />
     <!-- THE COMPOSITION CONTAINER (docs/... — the graph is stated once in UI/CompositionRoot.cs instead of being
