@@ -1,0 +1,37 @@
+version: 2
+updates:
+  - package-ecosystem: "nuget"
+    directories:
+      - "/"
+      - "/tests/AcerHelper.Tests"
+      - "/tests/LocalizationAotProbe"
+    schedule:
+      interval: "weekly"
+      day: "monday"
+    groups:
+      avalonia:
+        patterns:
+          - "Avalonia"
+          - "Avalonia.*"
+      test-tools:
+        patterns:
+          - "xunit"
+          - "xunit.*"
+          - "Microsoft.NET.Test.Sdk"
+          - "coverlet.collector"
+
+  - package-ecosystem: "github-actions"
+    directory: "/"
+    schedule:
+      interval: "weekly"
+      day: "monday"
+    groups:
+      github-actions:
+        patterns:
+          - "*"
+
+  - package-ecosystem: "docker"
+    directory: "/"
+    schedule:
+      interval: "weekly"
+      day: "monday"
