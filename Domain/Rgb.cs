@@ -103,6 +103,10 @@ public interface IRgbDevice
     /// the zone. See <see cref="RgbZone.CanFollowProfile"/> and docs/lighting-an18-61.md.</summary>
     bool SetProfileFlash(AccentColor color);
 
+    /// <summary>Stage a profile palette before the firmware changes modes.
+    /// Do not trigger a flash. Controllers without a separate slot do nothing.</summary>
+    void PrepareProfileColor(AccentColor color) { }
+
     /// <summary>Turn every controllable zone off (brightness 0). Used to blank a backlight that's hidden — e.g.
     /// the lid is shut but the machine stays awake in clamshell (keep-awake) mode — without disturbing the app's
     /// stored per-zone state; restore by re-applying the current mode's lighting. Returns false if no controller

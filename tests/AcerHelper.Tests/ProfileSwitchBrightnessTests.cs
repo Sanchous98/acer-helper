@@ -73,6 +73,7 @@ public class ProfileSwitchBrightnessTests
         Assert.Single(h.Flashes);
         Assert.Equal(EcoFlash, h.Flashes[0]);
         var flash = h.Events.IndexOf("flash");
+        Assert.InRange(h.Events.IndexOf("prepare:eco"), 0, flash - 1);
         var firstZone = h.Events.FindIndex(flash + 1, e => e.StartsWith("zone:", StringComparison.Ordinal));
         Assert.True(flash >= 0 && firstZone == flash + 1, string.Join(" | ", h.Events));
         Assert.Equal("zone:0", h.Events[firstZone]);
@@ -230,6 +231,9 @@ public class ProfileSwitchBrightnessTests
         public List<AccentColor> Flashes { get; } = [];
 
         public void Zone(byte brightness) => Events.Add($"zone:{brightness}");
+
+        public void PrepareProfileColor(AccentColor color) =>
+            Events.Add(color == EcoFlash ? "prepare:eco" : "prepare:other");
 
         public bool SetProfileFlash(AccentColor color)
         {

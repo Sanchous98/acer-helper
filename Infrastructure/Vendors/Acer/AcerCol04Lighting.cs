@@ -160,7 +160,7 @@ internal static class AcerCol04Lighting
         if (!Enum.IsDefined(direction)) throw new ArgumentOutOfRangeException(nameof(direction));
     }
 
-    internal static byte[][] ProfileFlash(ProfileKind kind)
+    internal static byte[][] ProfileColor(ProfileKind kind)
     {
         byte index = kind switch
         {
@@ -168,8 +168,11 @@ internal static class AcerCol04Lighting
             ProfileKind.Performance => 4, ProfileKind.Turbo => 5,
             _ => throw new ArgumentOutOfRangeException(nameof(kind))
         };
-        return [Select(0x80E6), Value(index), Command(), Value(0xCD)];
+        return [Select(0x80E6), Value(index)];
     }
+
+    internal static byte[][] ProfileFlash(ProfileKind kind) =>
+        [.. ProfileColor(kind), Command(), Value(0xCD)];
 
     /// <summary>Whether a Linux HID report descriptor exposes the COL04 collection this codec speaks to:
     /// application collection usage page 0xFF00 / usage 0x02 with report ID 0x0B and 2-byte feature,

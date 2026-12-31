@@ -617,7 +617,13 @@ public sealed partial class LightViewModel : ObservableObject
             return _flashSuspectedAt is { } at && (_clock() - at).TotalSeconds < FlashSuspectSeconds;
     }
 
-    partial void OnSelectedEffectIndexChanged(int value) { UpdateColorMode(); Schedule(); }
+    partial void OnSelectedEffectIndexChanged(int value)
+    {
+        UpdateColorMode();
+        // A dropdown selection is discrete. Send it immediately and absorb
+        // any pending slider edit, but ignore a transient deselection on rebind.
+        if (!_loading && (uint)value < (uint)_effects.Count) ApplyDebounced();
+    }
     partial void OnColorChanged(Color value) => Schedule();
     partial void OnBrightnessChanged(double value) => Schedule();
     partial void OnSpeedChanged(double value) => Schedule();

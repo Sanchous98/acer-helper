@@ -121,7 +121,8 @@ public sealed partial class AcerDevice
                 Declare(new ChoiceSetting { Key = "backlight_timeout", Port = new ChoicePort(
                     [new("0", "level.off"), new("10", "power.duration_10s"), new("20", "power.duration_20s"),
                      new("30", "power.duration_30s")], () => Duration(UiGet(_apge, BlQuery)), SetDuration) });
-            var rgb = new RgbDevice(new Col04Controller(_ec, ReadKbBrightness, ApplyFallbackBrightness));
+            var rgb = new RgbDevice(new Col04Controller(_ec, Col04PaintPolicy.WithIdleWake,
+                ReadKbBrightness, PrepareKeyboardLevel));
             Lighting = rgb;
             _col04 = rgb; // stop the worker before disposing the EC and WMI transports
         }
@@ -273,6 +274,15 @@ public sealed partial class AcerDevice
 
     // AN18-61: the EC can still accept brightness while ENEK5130 is in Code 10.
     // Read first so a four-zone paint only triggers one change and the EC keeps its own effect.
+    private void PrepareKeyboardLevel(byte brightness)
+    {
+        ApplyFallbackBrightness(brightness);
+        // COL01 can select Wave. The worker must always follow this step
+        // with the saved mode and an explicit apply in the COL04 session.
+        if (brightness != 0 && _ec?.SetLightingTimer() != true)
+            System.Diagnostics.Trace.WriteLine("COL01 timer rearm skipped or unconfirmed.");
+    }
+
     private void ApplyFallbackBrightness(byte brightness)
     {
         if (BrightnessCommand(ReadKbState(), brightness) is { } command)

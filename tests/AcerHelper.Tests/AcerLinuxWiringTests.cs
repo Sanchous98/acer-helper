@@ -81,7 +81,8 @@ public class AcerLinuxWiringTests
     {
         var linux = Source("Infrastructure/Vendors/Acer/AcerDevice.Linux.cs");
         Assert.Contains("new Col04Controller(", linux, StringComparison.Ordinal);
-        Assert.Contains("rearmTimer: false", linux, StringComparison.Ordinal);
+        Assert.Contains("new Col04Controller(_ec, Col04PaintPolicy.Direct)", linux, StringComparison.Ordinal);
+        Assert.DoesNotContain(".SetLightingTimer(", linux, StringComparison.Ordinal);
         Assert.Contains("HasCol04Firmware()", linux, StringComparison.Ordinal);
         Assert.Contains("bios_version", linux, StringComparison.Ordinal);
         Assert.Contains("ec_firmware_release", linux, StringComparison.Ordinal);

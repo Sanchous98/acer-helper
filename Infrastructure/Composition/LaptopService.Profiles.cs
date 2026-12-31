@@ -312,6 +312,11 @@ public sealed partial class LaptopService
         if (device.PowerProfiles is not { } pp) return null;   // absent port: a capability fact, not a refusal
         lock (_state)
         {
+            // The EC may start displaying its current palette as soon as the
+            // profile changes. Stage the destination index before that point.
+            if (device.Lighting is { ProfileFollowKey: { } key } lights &&
+                GetDeviceFlag(key, true) && FlashColorOf(profile) is { } color)
+                lights.PrepareProfileColor(color);
             WriteOrThrow("profile switch", () => pp.Set(profile), () => pp.LastError);
             return profile;
         }

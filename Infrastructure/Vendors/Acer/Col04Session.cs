@@ -9,8 +9,10 @@ namespace AcerHelper.Infrastructure.Vendors.Acer;
 internal sealed partial class Col04Session
 {
     internal bool Faulted { get; private set; }
+    internal byte? LastRead { get; private set; }
 
-    internal void Run(byte[][] reports, Action<byte[]> feature, Action<byte[]> exchange, Action<int> delay)
+    internal void Run(byte[][] reports, Action<byte[]> feature, Action<byte[]> exchange, Action<int> delay,
+        int transferDelay = 20)
     {
         if (Faulted) throw new IOException("COL04 cleanup failed in a previous session.");
         bool left = true, closed = false;
@@ -24,7 +26,7 @@ internal sealed partial class Col04Session
                 exchange(Enter());
                 foreach (var report in reports)
                 {
-                    delay(20);
+                    delay(transferDelay);
                     exchange(report);
                 }
             }

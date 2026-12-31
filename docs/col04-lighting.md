@@ -120,7 +120,7 @@ bytes are meaningful only with their associated parameter writes.
 The EC timer rearm (COL01 feature `000A` apply, sent from the COL04 worker's `prepare` step) writes the lighting
 settings frame; measured on the AN-61 that write resets the receiver's active mode to `C5` (the default Wave)
 while the following COL04 frames are still in flight — the visible default-effect flash on every colour, effect
-or brightness change. Linux therefore passes `rearmTimer: false`. The cells below refer to lighting itself, not
+or brightness change. Linux therefore selects `Col04PaintPolicy.Direct`. The cells below refer to lighting itself, not
 this COL01 settings path.
 
 A static paint writes the saved-mode register (`8490=DA`), the brightness register (`80FE`), the colour block and a
@@ -299,11 +299,14 @@ profile change. In `UI/LightingCoordinator.cs`, `ApplyProfileApplied` calls
 profile, `Paint` sends one flash and immediately reloads the target zones.
 The current ENE keyboard report carries brightness together with colour.
 The coordinator schedules up to eight further zone paints at 400 ms intervals.
-`DA` carries only colours. The COL04 worker sends the target level (including
-zero) explicitly before restoring the mode. It uses gaming WMI to update
-the stored brightness when changed and tries to rearm a recognised enabled
-timer via COL01. Identical keyboard repaints within four seconds of the
-first paint skip this preparation. A profile flash invalidates that cache.
+`DA` carries only colours. On first paint or a level change, the Windows COL04 worker
+sets the level explicitly. At unchanged nonzero brightness it sends the
+new mode first. After a flash or four seconds since the last rearm, it also
+checks `80FE` in that session. A mismatch triggers the full wake sequence;
+otherwise the current timer is left alone. COL01 preparation must precede
+the saved mode and the final apply, since it can restore Wave. A new profile
+flash drops queued paints and invalidates duplicate suppression. Identical
+keyboard and bar repaints within four seconds are skipped on this transport.
 Do not assume that sending `CD` alone reproduces a profile switch.
 
 ### EC countdown: a second collection on the Acer device
@@ -486,3 +489,34 @@ transport was deleted rather than kept as a fallback. Testing on the
 reference machine: `Col04Session.Send` read and wrote brightness, static
 green (four zones, `100%`) through the EC, `SetLightingTimer` succeeded, and
 the process opened only `/dev/hidraw4` — no ENE `0CF2:5130` node.
+
+## Windows timing trial (0.41.3 local build)
+
+With the app closed, six lighting reads (12 transfers) took about 551 ms
+including session setup and cleanup with 20 ms pauses, 346 ms with 5 ms
+pauses and 243 ms without pauses. The last run also saw delayed echoes.
+These are individual read trials, not measured times for visible changes.
+The worker now waits 5 ms after each matching acknowledgement before the
+next payload, retaining 30 ms on open and 20 ms before leave.
+
+When following the profile, stage the destination `80E6` index before the
+profile port write. Wait at most 180 ms for this optional preparation;
+the profile must still work if lighting is unavailable. Only the normal
+post-switch sequence sends `CD`, reasserting the index in case firmware
+reset it. Whether staging removes the outgoing colour needs visual testing.
+
+### ACK-only follow-up
+
+With AcerHelper closed, read `8490`, `80F2`–`80F4`, `81FE` and `81FD` in
+each session (12 transfers). All nine 5 ms sessions and three 2 ms sessions
+returned `DA 00 FF 00 09 01` without discarded replies. At zero gap one
+session hit the 1.5 s read timeout; a separate run returned the expected
+values but discarded two unmatched replies. Exit and feature close succeeded.
+Keep the 5 ms gap for general use. A matching echo cannot recover a lost reply.
+
+One keyboard-only trial sent `00 80 E0` then `01 C5` with no gap after
+acknowledgements. The mode ACK arrived 70 ms into the session; the owner saw
+an immediate wave without flicker. After four seconds `DA` with the normal
+5 ms gap restored static green. Before and after: `80FE=64`, `80E1=DA`,
+`8490=DA`, first RGB `00 FF 00`. This tests only the immediate command,
+not a full animation configuration, a profile change or a lightbar write.

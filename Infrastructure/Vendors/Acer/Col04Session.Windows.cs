@@ -55,25 +55,32 @@ internal sealed partial class Col04Session
         worker.IsBackground = false;
         try
         {
+            LastRead = null;
             Run(reports, frame =>
             {
                 if (!HidD_SetFeature(handle, frame, frame.Length)) throw new IOException("COL04 feature failed");
-            }, request => Exchange(stream, request), Thread.Sleep);
+            }, request =>
+            {
+                var value = Exchange(stream, request);
+                if (request[5] == 1) LastRead = value;
+            }, Thread.Sleep, transferDelay: 5);
         }
         finally { worker.IsBackground = background; }
     }
 
-    internal static void Exchange(Stream stream, byte[] request)
+    internal static byte Exchange(Stream stream, byte[] request)
     {
         using var deadline = new CancellationTokenSource(1500);
-        stream.WriteAsync(request.AsMemory(), deadline.Token).GetAwaiter().GetResult();
+        // Overlapped FileStream returns a source-backed ValueTask. GetResult
+        // on it can throw while I/O is still pending, even during Leave.
+        stream.WriteAsync(request.AsMemory(), deadline.Token).AsTask().GetAwaiter().GetResult();
         var reply = new byte[ReportLength];
         for (var i = 0; i < 4; i++)
         {
-            var count = stream.ReadAsync(reply.AsMemory(), deadline.Token).GetAwaiter().GetResult();
+            var count = stream.ReadAsync(reply.AsMemory(), deadline.Token).AsTask().GetAwaiter().GetResult();
             switch (Classify(request, reply.AsSpan(0, count)))
             {
-                case Reply.Accepted: return;
+                case Reply.Accepted: return reply[6];
                 case Reply.Unrelated: continue;
                 default: throw new IOException("COL04 rejected or malformed reply");
             }

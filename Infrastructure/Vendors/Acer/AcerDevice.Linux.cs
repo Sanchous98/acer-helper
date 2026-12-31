@@ -144,7 +144,9 @@ public sealed partial class AcerDevice
         var nitro = string.Equals(product, "Nitro AN18-61", StringComparison.OrdinalIgnoreCase);
         if (nitro && _ec != null && _model.Zones == 4 && _model.Lightbar && HasCol04Firmware())
         {
-            var rgb = new RgbDevice(new Col04Controller(_ec, readLevel: null, setLevel: null, rearmTimer: false));
+            // Direct COL04 paints only. No COL01 timer writes: these reset
+            // the active effect to Wave on the Bazzite reference machine.
+            var rgb = new RgbDevice(new Col04Controller(_ec, Col04PaintPolicy.Direct));
             Lighting = rgb;
             _col04 = rgb;
         }
