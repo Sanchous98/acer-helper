@@ -69,14 +69,14 @@ jobs:
       # PackageReferences live there); the restore-keys fallback keeps the cache warm even when only <Version>
       # changed for a release, so restore still finds every package and downloads nothing new.
       - name: Cache NuGet packages
-        uses: actions/cache@v4
+        uses: actions/cache@v6
         with:
           path: ~/.nuget/packages
           key: ${{ runner.os }}-nuget-${{ hashFiles('**/*.csproj') }}
           restore-keys: ${{ runner.os }}-nuget-
 
       - name: Setup .NET 10
-        uses: actions/setup-dotnet@v5
+        uses: actions/setup-dotnet@v6
         with:
           dotnet-version: '10.0.x'
 
@@ -144,7 +144,7 @@ jobs:
       # newest previous cache: the release API is still queried every build so "latest" really is latest, but the
       # module zip is only re-downloaded when a new tag appears. The Linux job never fetches it.
       - name: Cache RyzenSMU module
-        uses: actions/cache@v4
+        uses: actions/cache@v6
         with:
           path: obj/ryzensmu
           key: ryzensmu-${{ runner.os }}-${{ github.run_id }}
@@ -267,7 +267,7 @@ jobs:
       # Cache appimagetool (continuous) so we don't re-fetch it from GitHub on every build — also removes a
       # network dependency that has flaked before. Static key = pinned; bump it to pick up a newer appimagetool.
       - name: Cache appimagetool
-        uses: actions/cache@v4
+        uses: actions/cache@v6
         with:
           path: appimagetool
           key: appimagetool-continuous-x86_64
