@@ -1,3 +1,4 @@
+using AcerHelper.Application;
 using AcerHelper.Domain;
 using AcerHelper.Infrastructure.Lighting;
 using AcerHelper.Infrastructure.Vendors.Generic;
@@ -108,7 +109,13 @@ public sealed partial class AcerDevice
         // slot beside three others.
         var bm = _battery.Available ? BatteryWmi.ReadStatus(_battery, out _) : null;
         if (bm?.HealthAvail == true) Battery.ChargeLimit = new(GetChargeLimit, SetChargeLimit);
-        if (bm?.CalibAvail  == true) Battery.Calibration = new(GetCalibration, SetCalibration);
+        if (bm?.CalibAvail == true)
+        {
+            var cycle = new CalibrationSession(BatteryInfo.ReadPowerState, GetCalibration, SetCalibration,
+                () => IdleSleepRequest.TryAcquire("AcerHelper: battery calibration"), bm.Value.CalibOn);
+            Own(cycle);
+            Battery.Calibration = new(cycle.Read, cycle.Set);
+        }
 
         Own(_apge = new WmiInvoker("APGeAction"));
         if (_apge.Available && UsbDecode(UiGet(_apge, UsbQuery)) >= 0)
@@ -224,7 +231,8 @@ public sealed partial class AcerDevice
     // ---- battery health (charge limit / calibration; differ only by mask) ----
     private bool GetChargeLimit() => BatteryWmi.ReadStatus(_battery, out _)?.HealthOn ?? false;
     private (bool, string?) SetChargeLimit(bool on) => BatteryWmi.SetControl(_battery, BatteryWmi.HealthMode, on);
-    private bool GetCalibration() => BatteryWmi.ReadStatus(_battery, out _)?.CalibOn ?? false;
+    private bool? GetCalibration() => BatteryWmi.ReadStatus(_battery, out _) is { CalibAvail: true } status
+        ? status.CalibOn : null;
     private (bool, string?) SetCalibration(bool on) => BatteryWmi.SetControl(_battery, BatteryWmi.CalibrationMode, on);
 
     // ---- USB charging / keyboard-backlight timeout (APGeAction) ----

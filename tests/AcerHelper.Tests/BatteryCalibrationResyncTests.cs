@@ -38,6 +38,55 @@ namespace AcerHelper.Tests;
 /// </summary>
 public class BatteryCalibrationResyncTests
 {
+    [Theory]
+    [InlineData(BatteryState.Discharging)]
+    [InlineData(BatteryState.Unknown)]
+    public void NoExternalPowerBlocksEvenAnOptimisticClick(BatteryState state)
+    {
+        int prompts = 0;
+        var (h, _, cal) = Arranged(false, false, () => { prompts++; return Task.FromResult(true); });
+        var vm = Section(h);
+        vm.Update(new() { State = state });
+        Assert.False(vm.Calibration!.IsEnabled);
+        vm.Calibration.IsOn = true;
+        Assert.False(vm.Calibration.IsOn);
+        Assert.Equal(0, prompts);
+        Assert.Empty(cal.SetCalls);
+        vm.Update(new() { State = BatteryState.Charging });
+        Assert.True(vm.Calibration.IsEnabled);
+    }
+
+    [Fact]
+    public void UnpluggingDuringConfirmationCancelsTheStart()
+    {
+        var confirm = new TaskCompletionSource<bool>(TaskCreationOptions.RunContinuationsAsynchronously);
+        var (h, _, cal) = Arranged(false, false, () => confirm.Task);
+        var vm = Section(h);
+        vm.Calibration!.IsOn = true;
+        Assert.True(vm.Calibration.IsPending);
+        vm.Update(new() { State = BatteryState.Discharging });
+        confirm.SetResult(true);
+        Assert.True(Eventually.Until(() => !vm.Calibration.IsPending));
+        Assert.False(vm.Calibration.IsOn);
+        Assert.False(vm.Calibration.IsEnabled);
+        Assert.Empty(cal.SetCalls);
+    }
+
+    [Fact]
+    public void RunningCycleCanStillBeStoppedWhileDischarging()
+    {
+        var (h, _, cal) = Arranged(false, true);
+        var vm = Section(h);
+        vm.Update(new() { State = BatteryState.Discharging });
+        vm.Prime();
+        Assert.True(Eventually.Until(() => vm.Calibration!.IsOn));
+        Assert.True(vm.Calibration!.IsEnabled);
+        vm.Calibration.IsOn = false;
+        Assert.True(Eventually.Until(() => cal.SetCalls.Count == 1));
+        Assert.Equal([false], cal.SetCalls);
+        Assert.False(vm.Calibration.IsEnabled);
+    }
+
     /// <summary>
     /// Turning calibration ON lifts the cap on the device; the UI must stop claiming the cap is on without a
     /// restart. Before the fix the switch stayed ON: the calibration write reached one property while the limit
@@ -194,7 +243,7 @@ public class BatteryCalibrationResyncTests
         Assert.True(vm.Calibration.IsOn, "the optimistic flip did not show");
         var readsBefore = cal.GetCount;
 
-        vm.Update(new BatteryInfoSnapshot());   // a one-second refresh arrives mid-flight
+        vm.Update(new BatteryInfoSnapshot { State = BatteryState.Idle });   // still plugged in
 
         Thread.Sleep(50);   // let any read it (wrongly) queued land
         Assert.True(vm.Calibration.IsOn, "the refresh clobbered the click while the confirmation was open");
@@ -234,6 +283,8 @@ public class BatteryCalibrationResyncTests
         var bat = new BatterySection(h.F.Device.Battery,
                                      h.Assembler.BatteryLimit(), h.Assembler.BatteryCalibration(),
                                      h.Assembler.BatteryChargeMode());
-        return new BatteryViewModel(bat.HasInfo, bat.Limit, bat.Calibration, bat.ChargeMode, Eventually.Sync);
+        var vm = new BatteryViewModel(bat.HasInfo, bat.Limit, bat.Calibration, bat.ChargeMode, Eventually.Sync);
+        vm.Update(new() { State = BatteryState.Idle });
+        return vm;
     }
 }

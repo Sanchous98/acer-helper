@@ -213,8 +213,11 @@
   <data name="bat.calibration_confirm" xml:space="preserve">
     <value>Start battery calibration?</value>
   </data>
+  <data name="bat.calibration_power" xml:space="preserve">
+    <value>Plug in your laptop to start calibration.</value>
+  </data>
   <data name="bat.calibration_body" xml:space="preserve">
-    <value>This runs a full charge then a full discharge cycle and can take several hours. Keep the laptop plugged in and don't depend on it meanwhile. Turn the switch back off to stop.</value>
+    <value>A full charge and discharge cycle can take several hours. Keep the laptop plugged in, leave the lid open and keep AcerHelper running. The app prevents automatic idle sleep during calibration. Turn the switch off to stop the cycle.</value>
   </data>
   <data name="opt.lcd_overdrive" xml:space="preserve">
     <value>LCD overdrive</value>

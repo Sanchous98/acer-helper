@@ -46,6 +46,7 @@ public sealed partial class BatteryViewModel : SectionViewModel
                 OnChange = v => { written.OnChange(v); Limit?.Sync(); },
             };
             Calibration = new ToggleRowViewModel(resyncing, post);
+            Calibration.SetStartAllowed(false);
         }
         if (chargeMode != null) Mode = new ChoiceRowViewModel(chargeMode, post);
     }
@@ -119,6 +120,7 @@ public sealed partial class BatteryViewModel : SectionViewModel
 
     public void Update(BatteryInfoSnapshot s)
     {
+        Calibration?.SetStartAllowed(Battery.CanStartCalibration(s.State));
         Charge = s.Percent < 0 ? "—" : $"{s.Percent}%";
         State = s.State switch
         {

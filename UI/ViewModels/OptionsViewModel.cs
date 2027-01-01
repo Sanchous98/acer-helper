@@ -195,7 +195,7 @@ public sealed class ToggleRowViewModel : ObservableObject
                               Func<bool>? prime = null, Action<Action>? post = null)
     {
         Label = label;
-        IsEnabled = enabled;
+        _enabled = enabled;
         Tip = tip;
         _isOn = initial;
         _hw = new VerifiedHwValue<bool>(post);
@@ -208,7 +208,22 @@ public sealed class ToggleRowViewModel : ObservableObject
     }
 
     public string Label { get; }
-    public bool IsEnabled { get; }
+    private readonly bool _enabled;
+    private bool _startAllowed = true;
+    public bool IsEnabled => _enabled && (_startAllowed || IsOn);
+
+    internal void SetStartAllowed(bool allowed)
+    {
+        if (_startAllowed == allowed) return;
+        _startAllowed = allowed;
+        OnPropertyChanged(nameof(IsEnabled));
+    }
+
+    protected override void OnPropertyChanged(System.ComponentModel.PropertyChangedEventArgs e)
+    {
+        base.OnPropertyChanged(e);
+        if (e.PropertyName == nameof(IsOn) && !_startAllowed) OnPropertyChanged(nameof(IsEnabled));
+    }
     public string? Tip { get; }
 
     /// <summary>True while a change the user just asked for is being confirmed or written. The periodic
@@ -223,6 +238,11 @@ public sealed class ToggleRowViewModel : ObservableObject
         set
         {
             if (value == _isOn) return;
+            if (value && !_startAllowed)
+            {
+                OnPropertyChanged();
+                return;
+            }
 
             // Synchronous veto: ask before committing, snap back if declined.
             if (value && _confirm != null && !_confirm())
@@ -287,7 +307,7 @@ public sealed class ToggleRowViewModel : ObservableObject
     {
         try
         {
-            if (await _confirmAsync!()) Apply(true);
+            if (await _confirmAsync!() && _startAllowed && _isOn) Apply(true);
             else
             {
                 _isOn = false;                    // revert without applying (was never confirmed)

@@ -29,9 +29,9 @@ internal static class BatteryWmi
             var list = outp.GetByte("uFunctionList");
             var status = outp.GetBytes("uFunctionStatus");
             var ha = (list & HealthMode) != 0;
-            var ca = (list & CalibrationMode) != 0;
+            var ca = (list & CalibrationMode) != 0 && status.Length > 1;
             return (ha, ha && status.Length > 0 && status[0] > 0,
-                    ca, ca && status.Length > 1 && status[1] > 0);
+                    ca, ca && status[1] > 0);
         }
         catch (Exception ex) { error = ex.Message; return null; }
     }

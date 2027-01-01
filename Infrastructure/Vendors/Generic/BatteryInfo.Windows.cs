@@ -19,6 +19,8 @@ public sealed partial class BatteryInfo
         return (health, cycles > 0 ? cycles : -1);
     }
 
+    internal static BatteryState ReadPowerState() => ReadLive().State;
+
     private static partial (int Percent, BatteryState State) ReadLive()
     {
         if (!GetSystemPowerStatus(out SYSTEM_POWER_STATUS s)) return (-1, BatteryState.Unknown);
@@ -30,10 +32,10 @@ public sealed partial class BatteryInfo
         // of profile switches at every boot — on-battery slot, then on-AC slot, each re-flashing the lightbar.
         // Unknown is explicitly ignored by those callers, which is exactly the wanted behaviour here.
         BatteryState state =
-            s.ACLineStatus == 255                                  ? BatteryState.Unknown
-            : s.BatteryFlag != 255 && (s.BatteryFlag & 8) != 0      ? BatteryState.Charging     // 8 = charging
-            : s.ACLineStatus == 1                                  ? BatteryState.Idle         // plugged in, not charging
-            :                                                        BatteryState.Discharging;
+            s.ACLineStatus == 0 ? BatteryState.Discharging
+            : s.ACLineStatus != 1 ? BatteryState.Unknown
+            : s.BatteryFlag != 255 && (s.BatteryFlag & 8) != 0 ? BatteryState.Charging
+            : BatteryState.Idle;
         return (percent, state);
     }
 

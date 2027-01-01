@@ -34,6 +34,11 @@ public sealed class Battery
     /// <summary>Calibration (a full charge/discharge cycle). Null when the firmware exposes no such control.</summary>
     public BatteryToggle? Calibration { get; internal set; }
 
+    // A full or charge-limited battery can be plugged in without drawing
+    // current. Discharge during an already running cycle is expected.
+    public static bool CanStartCalibration(BatteryState state) =>
+        state is BatteryState.Charging or BatteryState.Idle;
+
     /// <summary>The firmware's own charging strategy as a named mode (Dell: Adaptive/Express/Primarily AC/
     /// Standard/Custom). Null when this machine advertises no such set.</summary>
     public BatteryChoice? ChargeMode { get; internal set; }

@@ -217,6 +217,7 @@ public class BatteryPrimeTests
         vm.Prime();
         Assert.True(Eventually.Until(() => cal.GetCount == 1), "the prime never read");
 
+        vm.Update(new() { State = AcerHelper.Domain.BatteryState.Idle });
         vm.Calibration!.IsOn = true;   // the user clicks; the dialog says no
 
         Assert.True(Eventually.Until(() => asked == 1), "the click never reached the dialog");

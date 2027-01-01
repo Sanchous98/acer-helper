@@ -49,11 +49,14 @@
       </Grid>
 
       <!-- Calibration toggle -->
-      <Grid ColumnDefinitions="*,Auto" IsVisible="{Binding ShowCalibration}" IsEnabled="{Binding Calibration.IsEnabled}"
-            ToolTip.Tip="{Binding Calibration.Tip}">
-        <TextBlock VerticalAlignment="Center" TextWrapping="Wrap" Margin="0,0,10,0" Text="{Binding Calibration.Label}"/>
-        <ToggleSwitch Grid.Column="1" VerticalAlignment="Center" IsChecked="{Binding Calibration.IsOn, Mode=TwoWay}"/>
-      </Grid>
+      <StackPanel IsVisible="{Binding ShowCalibration}" Spacing="4">
+        <Grid ColumnDefinitions="*,Auto" IsEnabled="{Binding Calibration.IsEnabled}" ToolTip.Tip="{Binding Calibration.Tip}">
+          <TextBlock VerticalAlignment="Center" TextWrapping="Wrap" Margin="0,0,10,0" Text="{Binding Calibration.Label}"/>
+          <ToggleSwitch Grid.Column="1" VerticalAlignment="Center" IsChecked="{Binding Calibration.IsOn, Mode=TwoWay}"/>
+        </Grid>
+        <TextBlock Classes="muted" TextWrapping="Wrap" Text="{l:Tr 'bat.calibration_power'}"
+                   IsVisible="{Binding !Calibration.IsEnabled, FallbackValue=False}"/>
+      </StackPanel>
     </StackPanel>
   </ExperimentalAcrylicBorder>
 </UserControl>
